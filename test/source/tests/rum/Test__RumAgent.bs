@@ -63,6 +63,9 @@ function TestSuite__RumAgent() as object
 end function
 
 sub RumAgentTest__SetUp()
+    ' The agent's setup takes the saved session id; start without one
+    datadogroku_saveLastSessionId("")
+
     ' Mocks
     m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
     m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
@@ -104,6 +107,8 @@ sub RumAgentTest__SetUp()
 end sub
 
 sub RumAgentTest__SetUpNoMock()
+    ' The agent's setup takes the saved session id; start without one
+    datadogroku_saveLastSessionId("")
 
     ' Fake data
     m.testSuite.fakeDeviceModel = IG_GetString(16)

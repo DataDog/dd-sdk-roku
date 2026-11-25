@@ -28,6 +28,9 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenHandleActionEventAfterExpiration_ThenRenewSession (42%)", RumSessionScopeTest__WhenHandleActionEventAfterExpiration_ThenRenewSession_42, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleActionEventAfterExpiration_ThenRenewSession (0%)", RumSessionScopeTest__WhenHandleActionEventAfterExpiration_ThenRenewSession_0, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleViewEventAfterExpiration_ThenRenewSession", RumSessionScopeTest__WhenHandleViewEventAfterExpiration_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRenewTrackedSession_ThenSavesLastSessionId", RumSessionScopeTest__WhenRenewTrackedSession_ThenSavesLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRenewNotTrackedSession_ThenClearsLastSessionId", RumSessionScopeTest__WhenRenewNotTrackedSession_ThenClearsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenSessionExpires_ThenClearsLastSessionId", RumSessionScopeTest__WhenSessionExpires_ThenClearsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
 
     this.addTest("WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleActionEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleActionEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
@@ -154,6 +157,8 @@ sub RumSessionScopeTest__TearDown()
     m.testSuite.Delete("mockParentScope")
     m.testSuite.Delete("testedScope")
     createObject("roFileSystem").Delete(datadogroku_trackFolderPath("rum"))
+    ' Tracked sessions save their id in the registry; don't leave it for later suites or runs
+    datadogroku_saveLastSessionId("")
 end sub
 
 '----------------------------------------------------------------
@@ -1408,5 +1413,70 @@ function RumSessionScopeTest__WhenHandleUserActivityEvent_ThenWriteViewUpdate() 
     Assert.that(viewEvent).isNotInvalid()
     Assert.that(viewEvent.type).isEqualTo("view")
     Assert.that(viewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with sampling rate 100%
+'  When: the session is renewed
+'  Then: save the new session id in the registry
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenRenewTrackedSession_ThenSavesLastSessionId() as string
+    ' Given
+    m.testedScope.sessionSampleRate = 100
+    datadogroku_saveLastSessionId("")
+
+    ' When
+    sleep(100)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    context = m.testedScope@.getRumContext()
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("tracked")
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo(context.sessionId)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with sampling rate 0% and a saved session id
+'  When: the session is renewed
+'  Then: clear the saved session id
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenRenewNotTrackedSession_ThenClearsLastSessionId() as string
+    ' Given
+    m.testedScope.sessionSampleRate = 0
+    datadogroku_saveLastSessionId(IG_GetString(36))
+
+    ' When
+    sleep(100)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    context = m.testedScope@.getRumContext()
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("not_tracked")
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a tracked RumSessionScope with its session id saved
+'  When: a non-interactive event arrives after expiration
+'  Then: clear the saved session id
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenSessionExpires_ThenClearsLastSessionId() as string
+    ' Given
+    m.testedScope.sessionSampleRate = 100
+    sleep(100)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("tracked")
+
+    ' When
+    sleep(100)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "any" }, { mock: "writer" })
+    context = m.testedScope@.getRumContext()
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("expired")
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("")
     return ""
 end function

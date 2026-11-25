@@ -308,11 +308,40 @@ sub sendCrash(lastExitOrTerminationReason as string)
     crashReporter = CreateObject("roSGNode", "RumCrashReporterTask")
     exitReason = lastExitOrTerminationReason
     consoleLog = ""
+    lastExitInfo = invalid
     if (m.osVersionMajor.toInt() >= 13)
         lastExitInfo = createObject("roAppManager").GetLastExitInfo()
         if (lastExitInfo <> invalid)
             exitReason = lastExitInfo.exit_code
             consoleLog = lastExitInfo.console_log
+        end if
+    end if
+    ' If the firmware dropped every _last_view file (cachefs is purged under system memory
+    ' pressure), write a stand-in for the saved session so the crash reporter still reports the
+    ' crash. Taken here, before this launch's first session overwrites the saved id.
+    lastSessionId = takeLastSessionId()
+    rumFolderPath = trackFolderPath("rum")
+    hasLastView = false
+    for each filename in ListDir(rumFolderPath)
+        if (filename.Left(10) = "_last_view")
+            hasLastView = true
+        end if
+    end for
+    if (not hasLastView and lastExitInfo <> invalid and GetInterface(lastExitInfo.timestamp, "ifString") <> invalid)
+        fallbackView = fallbackLastViewEvent(lastSessionId, lastExitInfo.timestamp, {
+            applicationId: m.applicationId
+            service: m.service
+            version: m.version
+            deviceName: m.deviceName
+            deviceModel: m.deviceModel
+            osVersion: m.osVersion
+            osVersionMajor: m.osVersionMajor
+            usr: m.global.datadogUserInfo
+        })
+        if (fallbackView <> invalid and mkDirs(rumFolderPath))
+            if (not WriteAsciiFile(lastViewEventFilePath("fallback"), FormatJson(fallbackView)))
+                ddLogWarning("RumAgent: could not write the stand-in last view for session " + lastSessionId)
+            end if
         end if
     end if
     crashReporter.setFields({

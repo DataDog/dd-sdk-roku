@@ -1,0 +1,174 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+import "pkg:/source/roku_modules/datadogroku/rum/rumHelper.brs"
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__RumLastSession() as object
+    this = BaseTestSuite()
+    this.Name = "RumLastSession"
+
+    this.addTest("WhenSaveLastSessionId_ThenTakeReturnsItOnce", RumLastSessionTest__WhenSaveLastSessionId_ThenTakeReturnsItOnce, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing", RumLastSessionTest__WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenSaveLastSessionIdTwice_ThenNewestWins", RumLastSessionTest__WhenSaveLastSessionIdTwice_ThenNewestWins, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession", RumLastSessionTest__WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenStartsEmpty", RumLastSessionTest__WhenFallbackLastViewEvent_ThenStartsEmpty, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenDatedBeforeExit", RumLastSessionTest__WhenFallbackLastViewEvent_ThenDatedBeforeExit, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip", RumLastSessionTest__WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid", RumLastSessionTest__WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+
+    return this
+end function
+
+sub RumLastSessionTest__SetUp()
+    datadogroku_saveLastSessionId("")
+    m.testSuite.fakeSessionId = IG_GetString(36)
+    m.testSuite.fakeExitTimestamp = "2026-10-20T18:30:05Z"
+    m.testSuite.fakeExitMs& = 1792521005000&
+    m.testSuite.fakeFields = {
+        applicationId: IG_GetString(32),
+        service: IG_GetString(16),
+        version: IG_GetString(8),
+        deviceName: IG_GetString(16),
+        deviceModel: IG_GetString(5),
+        osVersion: IG_GetString(6),
+        osVersionMajor: IG_GetString(2),
+        usr: { id: IG_GetString(16) }
+    }
+end sub
+
+sub RumLastSessionTest__TearDown()
+    datadogroku_saveLastSessionId("")
+end sub
+
+'----------------------------------------------------------------
+' Checks that a saved session id is returned once, then cleared
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveLastSessionId_ThenTakeReturnsItOnce() as string
+    ' Given
+    sessionId = m.fakeSessionId
+
+    ' When
+    datadogroku_saveLastSessionId(sessionId)
+    first = datadogroku_takeLastSessionId()
+    second = datadogroku_takeLastSessionId()
+
+    ' Then
+    Assert.that(first).isEqualTo(sessionId, "the saved id is returned")
+    Assert.that(second).isEqualTo("", "the id is removed once read")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that saving an empty id clears the previous one
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing() as string
+    ' Given
+    datadogroku_saveLastSessionId(m.fakeSessionId)
+
+    ' When
+    datadogroku_saveLastSessionId("")
+
+    ' Then
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("", "an untracked session clears the id")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that saving twice keeps one key with the newest id
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveLastSessionIdTwice_ThenNewestWins() as string
+    ' Given
+    newestSessionId = IG_GetString(36)
+    datadogroku_saveLastSessionId(m.fakeSessionId)
+
+    ' When
+    datadogroku_saveLastSessionId(newestSessionId)
+
+    ' Then
+    section = CreateObject("roRegistrySection", "datadogroku")
+    Assert.that(section.Read("lastSession")).isEqualTo(newestSessionId, "the newest id wins under the one key")
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo(newestSessionId, "and is what the next launch takes")
+    Assert.that(section.Exists("lastSession")).isFalse("the key is gone once taken")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in is a new ApplicationLaunch view in the saved session
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then
+    Assert.that(event.type).isEqualTo("view")
+    Assert.that(event.session.id).isEqualTo(m.fakeSessionId, "attached to the session that died")
+    Assert.that(Len(event.view.id)).isEqualTo(36, "a new view id")
+    Assert.that(event.view.name).isEqualTo("ApplicationLaunch")
+    Assert.that(event.view.url).isEqualTo("ApplicationLaunch")
+    Assert.that(event.application.id).isEqualTo(m.fakeFields.applicationId)
+    Assert.that(event.service).isEqualTo(m.fakeFields.service)
+    Assert.that(event.version).isEqualTo(m.fakeFields.version)
+    Assert.that(event.device.model).isEqualTo(m.fakeFields.deviceModel)
+    Assert.that(event.os.version).isEqualTo(m.fakeFields.osVersion)
+    Assert.that(event.usr.id).isEqualTo(m.fakeFields.usr.id)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in starts empty so the crash reporter's update counts only the crash
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenStartsEmpty() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then
+    Assert.that(event._dd.document_version).isEqualTo(1, "the reporter sends the update as version 2")
+    Assert.that(event.view.time_spent).isEqualTo(0, "no time spent")
+    Assert.that(event.view.is_active).isFalse("closed")
+    Assert.that(event.view.crash.count).isEqualTo(0, "the reporter adds the crash")
+    Assert.that(event.view.error.count).isEqualTo(0, "the reporter adds the error")
+    Assert.that(event.view.action.count).isEqualTo(0)
+    Assert.that(event.view.resource.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in is dated so the crash lands on the exit time
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenDatedBeforeExit() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then (the reporter dates the crash at view date + time_spent + 100 ms)
+    Assert.that(event.date).isEqualTo(m.fakeExitMs& - 100, "100 ms before the exit timestamp")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in survives the JSON round trip through the _last_view file
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip() as string
+    ' When
+    event = ParseJson(FormatJson(datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)))
+
+    ' Then (the reporter requires _dd, view and date)
+    Assert.that(event._dd).isNotInvalid()
+    Assert.that(event.view).isNotInvalid()
+    Assert.that(event.date).isEqualTo(m.fakeExitMs& - 100, "the date keeps its precision")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks nothing is built without a session id or a valid exit time
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid() as string
+    Assert.that(datadogroku_fallbackLastViewEvent("", m.fakeExitTimestamp, m.fakeFields)).isInvalid("no session id")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "", m.fakeFields)).isInvalid("no exit time")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "not a date", m.fakeFields)).isInvalid("exit time that is not a date")
+    return ""
+end function
