@@ -192,6 +192,8 @@ sub updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSess
             m.wasTrackedBeforeExpiry = true
         end if
         m.sessionState = "expired"
+        ' The next view update drops _last_view for an expired session; drop the saved id too
+        saveLastSessionId("")
     end if
 end sub
 
@@ -210,6 +212,12 @@ sub renewSession(timestamp& as longinteger)
         m.sessionState = "tracked"
     else
         m.sessionState = "not_tracked"
+    end if
+    ' Keep the tracked session id in the registry so a crash can be reported after a cachefs purge
+    if (m.sessionState = "tracked")
+        saveLastSessionId(m.sessionId)
+    else
+        saveLastSessionId("")
     end if
     datadogRumContext = (function(m)
             __bsConsequent = m.global.datadogRumContext
