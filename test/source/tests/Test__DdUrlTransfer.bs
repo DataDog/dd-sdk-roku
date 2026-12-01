@@ -55,6 +55,7 @@ function TestSuite__DdUrlTransfer() as object
     this.addTest("WhenIsSampledIn_WithNoSession_ThenFallsBackToRandom", DdUrlTransferTest__WhenIsSampledIn_WithNoSession_ThenFallsBackToRandom)
     this.addTest("WhenIsSampledIn_WithNoSessionAndRate100_ThenTrue", DdUrlTransferTest__WhenIsSampledIn_WithNoSessionAndRate100_ThenTrue)
     this.addTest("WhenIsSampledIn_WithNoSessionAndRate0_ThenFalse", DdUrlTransferTest__WhenIsSampledIn_WithNoSessionAndRate0_ThenFalse)
+    this.addTest("WhenInitClientCertificates_ThenReturnsFalse", DdUrlTransferTest__WhenInitClientCertificates_ThenReturnsFalse)
     return this
 end function
 
@@ -982,6 +983,21 @@ function DdUrlTransferTest__WhenIsSampledIn_WithNoSessionAndRate0_ThenFalse() as
 
     Assert.that(ddUrlTransfer._isSampledIn("")).isEqualTo(false)
 
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a DdUrlTransfer instance
+'  When: InitClientCertificates is called
+'  Then: returns false (deprecated no-op)
+'----------------------------------------------------------------
+function DdUrlTransferTest__WhenInitClientCertificates_ThenReturnsFalse() as string
+    fakeGlobal = createFakeGlobal(IG_GetString(16))
+    ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+    result = ddUrlTransfer.InitClientCertificates()
+
+    Assert.that(result).isEqualTo(false)
     return ""
 end function
 
