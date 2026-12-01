@@ -987,17 +987,26 @@ function DdUrlTransferTest__WhenIsSampledIn_WithNoSessionAndRate0_ThenFalse() as
 end function
 
 '----------------------------------------------------------------
-' Given: a DdUrlTransfer instance
+' Given: a DdUrlTransfer instance with a spy roUrlTransfer
 '  When: InitClientCertificates is called
-'  Then: returns false (deprecated no-op)
+'  Then: does not call the underlying roUrlTransfer and returns false
 '----------------------------------------------------------------
 function DdUrlTransferTest__WhenInitClientCertificates_ThenReturnsFalse() as string
     fakeGlobal = createFakeGlobal(IG_GetString(16))
     ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+    spyRoUrlTransfer = {
+        initClientCertificatesCalled: false,
+        InitClientCertificates: function() as boolean
+            m.initClientCertificatesCalled = true
+            return true
+        end function
+    }
+    ddUrlTransfer.roUrlTransfer = spyRoUrlTransfer
 
     result = ddUrlTransfer.InitClientCertificates()
 
     Assert.that(result).isEqualTo(false)
+    Assert.that(spyRoUrlTransfer.initClientCertificatesCalled).isEqualTo(false)
     return ""
 end function
 
