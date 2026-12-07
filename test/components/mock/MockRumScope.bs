@@ -26,10 +26,15 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) stubbed return value (e.g. session id change), or invalid
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
+    if (m.top.captureLastSessionRegistry)
+        recordFieldUpdate("registryLastSessionOnHandleEvent", CreateObject("roRegistrySection", "datadogroku").Read("lastSession"))
+    end if
     recordFunctionCall("handleEvent", { event: event, writer: writer })
-end sub
+    return getStubReturnValue("handleEvent", { event: event, writer: writer })
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not

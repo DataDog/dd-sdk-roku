@@ -28,9 +28,9 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenHandleActionEventAfterExpiration_ThenRenewSession (42%)", RumSessionScopeTest__WhenHandleActionEventAfterExpiration_ThenRenewSession_42, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleActionEventAfterExpiration_ThenRenewSession (0%)", RumSessionScopeTest__WhenHandleActionEventAfterExpiration_ThenRenewSession_0, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleViewEventAfterExpiration_ThenRenewSession", RumSessionScopeTest__WhenHandleViewEventAfterExpiration_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
-    this.addTest("WhenRenewTrackedSession_ThenSavesLastSessionId", RumSessionScopeTest__WhenRenewTrackedSession_ThenSavesLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
-    this.addTest("WhenRenewNotTrackedSession_ThenClearsLastSessionId", RumSessionScopeTest__WhenRenewNotTrackedSession_ThenClearsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
-    this.addTest("WhenSessionExpires_ThenClearsLastSessionId", RumSessionScopeTest__WhenSessionExpires_ThenClearsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRenewTrackedSession_ThenReturnsLastSessionId", RumSessionScopeTest__WhenRenewTrackedSession_ThenReturnsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRenewNotTrackedSession_ThenReturnsEmptyLastSessionId", RumSessionScopeTest__WhenRenewNotTrackedSession_ThenReturnsEmptyLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenSessionExpires_ThenReturnsEmptyLastSessionIdOnce", RumSessionScopeTest__WhenSessionExpires_ThenReturnsEmptyLastSessionIdOnce, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
 
     this.addTest("WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleActionEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleActionEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
@@ -1418,52 +1418,54 @@ end function
 
 '----------------------------------------------------------------
 ' Given: a RumSessionScope with sampling rate 100%
-'  When: the session is renewed
-'  Then: save the new session id in the registry
+'  When: the session is renewed and then another event arrives within the same session
+'  Then: return the new session id on renewal, invalid when unchanged, without flushing registry directly
 '----------------------------------------------------------------
-function RumSessionScopeTest__WhenRenewTrackedSession_ThenSavesLastSessionId() as string
+function RumSessionScopeTest__WhenRenewTrackedSession_ThenReturnsLastSessionId() as string
     ' Given
     m.testedScope.sessionSampleRate = 100
     datadogroku_saveLastSessionId("")
 
     ' When
     sleep(100)
-    m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    returnedSessionId = m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    unchangedResult = m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
     context = m.testedScope@.getRumContext()
 
     ' Then
     Assert.that(context.sessionState).isEqualTo("tracked")
-    Assert.that(datadogroku_takeLastSessionId()).isEqualTo(context.sessionId)
+    Assert.that(returnedSessionId).isEqualTo(context.sessionId)
+    Assert.that(unchangedResult).isInvalid("unchanged session returns invalid")
+    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("", "session scope must not flush registry on Render thread")
     return ""
 end function
 
 '----------------------------------------------------------------
-' Given: a RumSessionScope with sampling rate 0% and a saved session id
+' Given: a RumSessionScope with sampling rate 0%
 '  When: the session is renewed
-'  Then: clear the saved session id
+'  Then: return an empty string to clear the saved session id
 '----------------------------------------------------------------
-function RumSessionScopeTest__WhenRenewNotTrackedSession_ThenClearsLastSessionId() as string
+function RumSessionScopeTest__WhenRenewNotTrackedSession_ThenReturnsEmptyLastSessionId() as string
     ' Given
     m.testedScope.sessionSampleRate = 0
-    datadogroku_saveLastSessionId(IG_GetString(36))
 
     ' When
     sleep(100)
-    m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
+    returnedSessionId = m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, { mock: "writer" })
     context = m.testedScope@.getRumContext()
 
     ' Then
     Assert.that(context.sessionState).isEqualTo("not_tracked")
-    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("")
+    Assert.that(returnedSessionId).isEqualTo("")
     return ""
 end function
 
 '----------------------------------------------------------------
-' Given: a tracked RumSessionScope with its session id saved
-'  When: a non-interactive event arrives after expiration
-'  Then: clear the saved session id
+' Given: a tracked RumSessionScope
+'  When: non-interactive events arrive after expiration
+'  Then: return an empty string on first expiry and invalid on repeated post-expiry events
 '----------------------------------------------------------------
-function RumSessionScopeTest__WhenSessionExpires_ThenClearsLastSessionId() as string
+function RumSessionScopeTest__WhenSessionExpires_ThenReturnsEmptyLastSessionIdOnce() as string
     ' Given
     m.testedScope.sessionSampleRate = 100
     sleep(100)
@@ -1472,11 +1474,13 @@ function RumSessionScopeTest__WhenSessionExpires_ThenClearsLastSessionId() as st
 
     ' When
     sleep(100)
-    m.testedScope@.handleEvent({ mock: "event", eventType: "any" }, { mock: "writer" })
+    firstExpiredResult = m.testedScope@.handleEvent({ mock: "event", eventType: "any" }, { mock: "writer" })
+    secondExpiredResult = m.testedScope@.handleEvent({ mock: "event", eventType: "any" }, { mock: "writer" })
     context = m.testedScope@.getRumContext()
 
     ' Then
     Assert.that(context.sessionState).isEqualTo("expired")
-    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("")
+    Assert.that(firstExpiredResult).isEqualTo("")
+    Assert.that(secondExpiredResult).isInvalid("repeated post-expiry event returns invalid")
     return ""
 end function

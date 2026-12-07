@@ -64,8 +64,9 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) always invalid
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
     if (m.top.activeAction <> invalid)
         ddLogVerbose("Delegate to child")
         m.top.activeAction.callfunc("handleEvent", event, writer)
@@ -99,7 +100,8 @@ sub handleEvent(event as object, writer as object)
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
     end if
-end sub
+    return invalid
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not
