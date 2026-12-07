@@ -180,8 +180,8 @@ end sub
 ' @param event (object) the startView event data
 ' ----------------------------------------------------------------
 sub __onStartView(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
-    m.rumScope.callfunc("handleEvent", keepAliveEvent(), m.writer)
+    dispatchRumEvent(event)
+    dispatchRumEvent(keepAliveEvent())
 end sub
 
 ' ----------------------------------------------------------------
@@ -199,7 +199,7 @@ end sub
 ' @param event (object) the stopView event data
 ' ----------------------------------------------------------------
 sub __onStopView(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -216,7 +216,7 @@ end sub
 ' @param event (object) the addAction event data
 ' ----------------------------------------------------------------
 sub __onAddAction(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -233,7 +233,7 @@ end sub
 ' @param event (object) the addError event data
 ' ----------------------------------------------------------------
 sub __onAddError(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -250,7 +250,7 @@ end sub
 ' @param event (object) the addResource event data
 ' ----------------------------------------------------------------
 sub __onAddResource(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -264,7 +264,7 @@ sub __onAddResources(events as dynamic)
             ' so guard that each item carries a resource assocarray before forwarding;
             ' a missing/invalid resource would otherwise crash the RUM scope.
             if (type(event) = "roAssociativeArray" and type(event.resource) = "roAssociativeArray")
-                m.rumScope.callfunc("handleEvent", event, m.writer)
+                dispatchRumEvent(event)
             else
                 ddLogError("RumAgent: addResources received a malformed resource event, ignoring")
             end if
@@ -297,7 +297,7 @@ sub __onReportUserActivity(event as object)
         return
     end if
     m.lastUserActivityMs = nowMs&
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -351,6 +351,19 @@ sub sendCrash(lastExitOrTerminationReason as string)
         instanceId: m.instanceId
     })
     crashReporter.control = "RUN"
+end sub
+
+' ----------------------------------------------------------------
+' Private: Dispatches an event to the RUM scope tree and persists any
+' session-id change immediately on RumAgent's Task thread before
+' handling the next queued event
+' @param event (object) the raw RUM event to handle
+' ----------------------------------------------------------------
+sub dispatchRumEvent(event as object)
+    lastSessionId = m.rumScope.callfunc("handleEvent", event, m.writer)
+    if (GetInterface(lastSessionId, "ifString") <> invalid)
+        saveLastSessionId(lastSessionId)
+    end if
 end sub
 
 ' ----------------------------------------------------------------
@@ -438,7 +451,7 @@ end sub
 ' @param event (object) the startOperation event data
 ' ----------------------------------------------------------------
 sub __onStartOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -473,7 +486,7 @@ end sub
 ' @param event (object) the succeedOperation event data
 ' ----------------------------------------------------------------
 sub __onSucceedOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -513,7 +526,7 @@ end sub
 ' @param event (object) the failOperation event data
 ' ----------------------------------------------------------------
 sub __onFailOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -530,7 +543,7 @@ sub __onReportOperations(events as dynamic)
                 if (__isOperationKeyBlank(event.operationKey))
                     ddLogWarning("RumAgent: reportOperations operationKey cannot be empty or contain only whitespace, but was '" + event.operationKey + "'. The event will still be sent.")
                 end if
-                m.rumScope.callfunc("handleEvent", event, m.writer)
+                dispatchRumEvent(event)
             else
                 ddLogError("RumAgent: reportOperations received an invalid operation event, ignoring")
             end if

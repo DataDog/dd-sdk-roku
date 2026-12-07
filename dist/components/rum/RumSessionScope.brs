@@ -38,8 +38,9 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) tracked session id to persist, "" to clear, or invalid when unchanged
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
     timestampMs& = getTimestamp()
     isFirstSession = (m.sessionId = invalid)
     lastInteractionMs& = (function(m)
@@ -54,7 +55,7 @@ sub handleEvent(event as object, writer as object)
     if (event.eventType = "startView")
         closeActiveViewBeforeStartView(event, writer, isFirstSession, isExpired)
     end if
-    updateSession(event.eventType, timestampMs&, isFirstSession, isExpired)
+    lastSessionId = updateSession(event.eventType, timestampMs&, isFirstSession, isExpired)
     forwardedEvent = event
     if (m.sessionState = "tracked")
         currentWriter = writer
@@ -67,7 +68,7 @@ sub handleEvent(event as object, writer as object)
     ' Handle vital events at session scope (not delegated to view)
     if (event.eventType = "startFeatureOperation" or event.eventType = "stopFeatureOperation")
         handleVitalEvent(event, currentWriter)
-        return
+        return lastSessionId
     end if
     if (m.top.activeView <> invalid)
         m.top.activeView.callfunc("handleEvent", forwardedEvent, currentWriter)
@@ -90,7 +91,8 @@ sub handleEvent(event as object, writer as object)
                 end if
             end function)(event)
     end if
-end sub
+    return lastSessionId
+end function
 
 ' ----------------------------------------------------------------
 ' Closes the outgoing active view before startView renews or resamples the session,
@@ -168,8 +170,9 @@ end function
 ' @param timestampMs& (longinteger) current event timestamp in milliseconds
 ' @param isFirstSession (boolean) whether no session has been initialized yet
 ' @param isExpired (boolean) whether the inactivity threshold has elapsed
+' @return (dynamic) tracked session id to persist, "" to clear, or invalid when unchanged
 ' ----------------------------------------------------------------
-sub updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean)
+function updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean) as dynamic
     ddLogThread("RumSessionScope.updateSession()")
     isInteraction = (eventType = "startView") or (eventType = "addAction") or (eventType = "resetSession") or (eventType = "userActivity")
     sessionStartMs& = (function(m)
@@ -182,26 +185,31 @@ sub updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSess
         end function)(m)
     timeSinceSessionStartMs = timestampMs& - sessionStartMs&
     isTimedOut = timeSinceSessionStartMs >= m.top.maxDurationMs
+    lastSessionId = invalid
     if (isInteraction)
         if (isFirstSession or isExpired or isTimedOut)
-            renewSession(timestampMs&)
+            lastSessionId = renewSession(timestampMs&)
         end if
         m.lastInteractionTimestampMs& = timestampMs&
     else if (isExpired)
         if (m.sessionState = "tracked")
             m.wasTrackedBeforeExpiry = true
         end if
-        m.sessionState = "expired"
-        ' The next view update drops _last_view for an expired session; drop the saved id too
-        saveLastSessionId("")
+        if (m.sessionState <> "expired")
+            m.sessionState = "expired"
+            ' The next view update drops _last_view for an expired session; drop the saved id too
+            lastSessionId = ""
+        end if
     end if
-end sub
+    return lastSessionId
+end function
 
 ' ----------------------------------------------------------------
 ' Renews the internal session
 ' @param timestamp& (longinteger) the event timestamp in milliseconds
+' @return (string) the tracked session id to persist, or "" when not tracked
 ' ----------------------------------------------------------------
-sub renewSession(timestamp& as longinteger)
+function renewSession(timestamp& as longinteger) as string
     ddLogInfo("Renewing the session (sampling rate: " + m.top.sessionSampleRate.toStr() + ")")
     m.sessionId = CreateObject("roDeviceInfo").GetRandomUUID()
     m.sessionStartMs = timestamp&
@@ -210,14 +218,10 @@ sub renewSession(timestamp& as longinteger)
     rndSession = Rnd(100) ' Rnd(n) returns a number between 1 and n (both inclusive)
     if (rndSession <= m.top.sessionSampleRate)
         m.sessionState = "tracked"
+        lastSessionId = m.sessionId
     else
         m.sessionState = "not_tracked"
-    end if
-    ' Keep the tracked session id in the registry so a crash can be reported after a cachefs purge
-    if (m.sessionState = "tracked")
-        saveLastSessionId(m.sessionId)
-    else
-        saveLastSessionId("")
+        lastSessionId = ""
     end if
     datadogRumContext = (function(m)
             __bsConsequent = m.global.datadogRumContext
@@ -229,7 +233,9 @@ sub renewSession(timestamp& as longinteger)
         end function)(m)
     datadogRumContext.sessionId = m.sessionId
     m.global.setField("datadogRumContext", datadogRumContext)
-end sub
+    ' Returned to RumAgent so the registry write/clear runs on RumAgent's Task thread, off the Render thread
+    return lastSessionId
+end function
 
 ' ----------------------------------------------------------------
 ' Handles a vital operation event (start or stop)
