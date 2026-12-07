@@ -157,8 +157,6 @@ sub RumSessionScopeTest__TearDown()
     m.testSuite.Delete("mockParentScope")
     m.testSuite.Delete("testedScope")
     createObject("roFileSystem").Delete(datadogroku_trackFolderPath("rum"))
-    ' Tracked sessions save their id in the registry; don't leave it for later suites or runs
-    datadogroku_saveLastSessionId("")
 end sub
 
 '----------------------------------------------------------------
@@ -1423,8 +1421,13 @@ end function
 '----------------------------------------------------------------
 function RumSessionScopeTest__WhenRenewTrackedSession_ThenReturnsLastSessionId() as string
     ' Given
+    fakeApplicationId = IG_GetString(32)
+    m.mockParentScope@.stubCall("getRumContext", { _ph: invalid }, { applicationId: fakeApplicationId })
     m.testedScope.sessionSampleRate = 100
-    datadogroku_saveLastSessionId("")
+    datadogroku_saveLastSessionId("", fakeApplicationId)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    hadLegacyKeyBefore = section.Exists("lastSession")
+    legacyValueBefore = section.Read("lastSession")
 
     ' When
     sleep(100)
@@ -1436,7 +1439,9 @@ function RumSessionScopeTest__WhenRenewTrackedSession_ThenReturnsLastSessionId()
     Assert.that(context.sessionState).isEqualTo("tracked")
     Assert.that(returnedSessionId).isEqualTo(context.sessionId)
     Assert.that(unchangedResult).isInvalid("unchanged session returns invalid")
-    Assert.that(datadogroku_takeLastSessionId()).isEqualTo("", "session scope must not flush registry on Render thread")
+    Assert.that(datadogroku_takeLastSessionId(fakeApplicationId)).isEqualTo("", "session scope must not flush registry on Render thread")
+    Assert.that(section.Exists("lastSession")).isEqualTo(hadLegacyKeyBefore, "session scope must not create or remove un-namespaced lastSession key")
+    Assert.that(section.Read("lastSession")).isEqualTo(legacyValueBefore, "session scope must not modify un-namespaced lastSession key")
     return ""
 end function
 

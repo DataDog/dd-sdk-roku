@@ -6,6 +6,10 @@
 '* MockRumScope: a mock for a Rum*Scope component.
 '*****************************************************************
 
+import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
+import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
+import "pkg:/source/roku_modules/datadogroku/rum/rumHelper.brs"
+
 ' ----------------------------------------------------------------
 ' Initialize the component
 ' ----------------------------------------------------------------
@@ -30,7 +34,7 @@ end function
 ' ----------------------------------------------------------------
 function handleEvent(event as object, writer as object) as dynamic
     if (m.top.captureLastSessionRegistry)
-        recordFieldUpdate("registryLastSessionOnHandleEvent", CreateObject("roRegistrySection", "datadogroku").Read("lastSession"))
+        recordFieldUpdate("registryLastSessionOnHandleEvent", datadogroku_readLastSessionId(m.top.applicationId))
     end if
     recordFunctionCall("handleEvent", { event: event, writer: writer })
     return getStubReturnValue("handleEvent", { event: event, writer: writer })
