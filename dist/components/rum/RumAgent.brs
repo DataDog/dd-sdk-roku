@@ -87,6 +87,7 @@ sub setup()
     m.rumScope = fields.rumScope 'allow tests to inject a mock
     m.telemetryScope = fields.telemetryScope 'allow tests to inject a mock
     m.applicationId = fields.applicationId
+    m.channelId = resolveLastSessionChannelId()
     m.instanceId = fields.instanceId
     m.service = fields.service
     m.version = fields.version
@@ -319,7 +320,7 @@ sub sendCrash(lastExitOrTerminationReason as string)
     ' If the firmware dropped every _last_view file (cachefs is purged under system memory
     ' pressure), write a stand-in for the saved session so the crash reporter still reports the
     ' crash. Taken here, before this launch's first session overwrites the saved id.
-    lastSessionId = takeLastSessionId()
+    lastSessionId = takeLastSessionId(m.applicationId, m.channelId)
     rumFolderPath = trackFolderPath("rum")
     hasLastView = false
     for each filename in ListDir(rumFolderPath)
@@ -362,7 +363,7 @@ end sub
 sub dispatchRumEvent(event as object)
     lastSessionId = m.rumScope.callfunc("handleEvent", event, m.writer)
     if (GetInterface(lastSessionId, "ifString") <> invalid)
-        saveLastSessionId(lastSessionId)
+        saveLastSessionId(lastSessionId, m.applicationId, m.channelId)
     end if
 end sub
 

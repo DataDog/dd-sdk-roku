@@ -3,6 +3,7 @@
 ' Copyright 2022-Today Datadog, Inc.
 'import "pkg:/source/fileUtils.bs"
 'import "pkg:/source/datadogSdk.bs"
+'import "pkg:/source/internalLogger.bs"
 '*****************************************************************
 '* Utilities to inspect RUM events
 '*****************************************************************
@@ -56,33 +57,196 @@ end function
 ' ----------------------------------------------------------------
 
 ' ----------------------------------------------------------------
-' Saves the tracked session id in the registry, or clears it when empty
-' @param sessionId (string) the tracked session id, or "" when the session is not tracked
+' Resolves the Roku channel id for namespacing the persisted session record.
+' When channelId is omitted (invalid), reads CreateObject("roAppInfo").GetID().
+' Returns "" if channel identity is unavailable or blank.
+' @param channelId (dynamic) optional explicit channel id (primarily for testing)
+' @return (string) the trimmed channel id, or "" if unavailable
 ' ----------------------------------------------------------------
-sub saveLastSessionId(sessionId as string)
+function resolveLastSessionChannelId(channelId = invalid as dynamic) as string
+    resolvedChannelId = channelId
+    if (resolvedChannelId = invalid)
+        appInfo = CreateObject("roAppInfo")
+        if (appInfo = invalid)
+            return ""
+        end if
+        resolvedChannelId = appInfo.GetID()
+    end if
+    if (GetInterface(resolvedChannelId, "ifString") = invalid)
+        return ""
+    end if
+    return resolvedChannelId.Trim()
+end function
+
+' ----------------------------------------------------------------
+' Computes the registry key used to store the last tracked session id,
+' namespaced by both Roku channel id and RUM applicationId so channels
+' sharing a developer key cannot collide, read, or delete each other's record.
+' Rejects blank or oversized (> 128 char) ids to protect Roku's shared registry quota.
+' @param applicationId (string) the RUM application id
+' @param channelId (dynamic) optional explicit channel id (defaults to roAppInfo.GetID())
+' @return (string) the namespaced registry key, or "" if either id is missing or oversized
+' ----------------------------------------------------------------
+function lastSessionRegistryKey(applicationId as string, channelId = invalid as dynamic) as string
+    maxIdLength = 128
+    if (GetInterface(applicationId, "ifString") = invalid)
+        return ""
+    end if
+    trimmedAppId = applicationId.Trim()
+    resolvedChannelId = resolveLastSessionChannelId(channelId)
+    if (trimmedAppId = "" or resolvedChannelId = "")
+        return ""
+    end if
+    if (trimmedAppId.Len() > maxIdLength or resolvedChannelId.Len() > maxIdLength)
+        return ""
+    end if
+    return "lastSession_" + resolvedChannelId.Len().toStr() + "_" + resolvedChannelId + "_" + trimmedAppId
+end function
+
+' ----------------------------------------------------------------
+' Parses a persisted last-session registry payload and verifies that its
+' embedded channelId and applicationId match the expected identity.
+' @param rawRecord (string) raw value read from roRegistrySection
+' @param applicationId (string) expected trimmed RUM application id
+' @param channelId (string) expected trimmed Roku channel id
+' @return (dynamic) the matching sessionId string, or invalid if malformed or mismatched
+' ----------------------------------------------------------------
+function parseLastSessionRecord(rawRecord as string, applicationId as string, channelId as string) as dynamic
+    maxIdLength = 128
+    if (rawRecord = "")
+        return invalid
+    end if
+    record = ParseJson(rawRecord)
+    if (type(record) <> "roAssociativeArray")
+        return invalid
+    end if
+    if (GetInterface(record.sessionId, "ifString") = invalid or record.sessionId = "" or record.sessionId.Len() > maxIdLength)
+        return invalid
+    end if
+    if (GetInterface(record.applicationId, "ifString") = invalid or record.applicationId <> applicationId)
+        return invalid
+    end if
+    if (GetInterface(record.channelId, "ifString") = invalid or record.channelId <> channelId)
+        return invalid
+    end if
+    return record.sessionId
+end function
+
+' ----------------------------------------------------------------
+' Non-destructively reads the saved session id for the given channel and
+' application, validating the stored identity.
+' @param applicationId (string) the RUM application id
+' @param channelId (dynamic) optional explicit channel id (defaults to roAppInfo.GetID())
+' @return (string) the saved session id, or "" if none or identity does not match
+' ----------------------------------------------------------------
+function readLastSessionId(applicationId as string, channelId = invalid as dynamic) as string
+    if (GetInterface(applicationId, "ifString") = invalid)
+        return ""
+    end if
+    trimmedAppId = applicationId.Trim()
+    resolvedChannelId = resolveLastSessionChannelId(channelId)
+    key = lastSessionRegistryKey(trimmedAppId, resolvedChannelId)
+    if (key = "")
+        return ""
+    end if
     section = CreateObject("roRegistrySection", "datadogroku")
+    if (section = invalid)
+        return ""
+    end if
+    sessionId = parseLastSessionRecord(section.Read(key), trimmedAppId, resolvedChannelId)
+    if (sessionId = invalid)
+        return ""
+    end if
+    return sessionId
+end function
+
+' ----------------------------------------------------------------
+' Saves the tracked session id in the registry under a channel- and
+' application-namespaced key, or clears it when empty.
+' No-op when applicationId or channelId is missing, blank, or oversized.
+' @param sessionId (string) the tracked session id, or "" when the session is not tracked
+' @param applicationId (string) the RUM application id
+' @param channelId (dynamic) optional explicit channel id (defaults to roAppInfo.GetID())
+' ----------------------------------------------------------------
+sub saveLastSessionId(sessionId as string, applicationId as string, channelId = invalid as dynamic)
+    maxIdLength = 128
+    if (GetInterface(sessionId, "ifString") = invalid or GetInterface(applicationId, "ifString") = invalid)
+        return
+    end if
+    if (sessionId.Len() > maxIdLength)
+        ddLogWarning("RumHelper: skipping last-session registry write because session id exceeds maximum length")
+        return
+    end if
+    trimmedAppId = applicationId.Trim()
+    resolvedChannelId = resolveLastSessionChannelId(channelId)
+    key = lastSessionRegistryKey(trimmedAppId, resolvedChannelId)
+    if (key = "")
+        return
+    end if
+    section = CreateObject("roRegistrySection", "datadogroku")
+    if (section = invalid)
+        return
+    end if
     if (sessionId = "")
         ' Nothing to clear: skip the registry flush
-        if (not section.Exists("lastSession"))
+        if (not section.Exists(key))
             return
         end if
-        section.Delete("lastSession")
+        ' Guard against deleting a record whose stored identity does not match
+        if (parseLastSessionRecord(section.Read(key), trimmedAppId, resolvedChannelId) = invalid)
+            return
+        end if
+        if (not section.Delete(key))
+            ddLogWarning("RumHelper: failed to delete last-session registry entry")
+            return
+        end if
     else
-        section.Write("lastSession", sessionId)
+        record = FormatJson({
+            sessionId: sessionId
+            applicationId: trimmedAppId
+            channelId: resolvedChannelId
+        })
+        if (not section.Write(key, record))
+            ddLogWarning("RumHelper: failed to write last-session registry entry")
+            return
+        end if
     end if
-    section.Flush()
+    if (not section.Flush())
+        ddLogWarning("RumHelper: failed to flush last-session registry section")
+    end if
 end sub
 
 ' ----------------------------------------------------------------
-' Reads and clears the saved session id
-' @return (string) the saved session id, or "" if none
+' Reads and clears the saved session id for the given channel and application,
+' validating the stored identity before consuming the record.
+' @param applicationId (string) the RUM application id
+' @param channelId (dynamic) optional explicit channel id (defaults to roAppInfo.GetID())
+' @return (string) the saved session id, or "" if none or identity does not match
 ' ----------------------------------------------------------------
-function takeLastSessionId() as string
+function takeLastSessionId(applicationId as string, channelId = invalid as dynamic) as string
+    if (GetInterface(applicationId, "ifString") = invalid)
+        return ""
+    end if
+    trimmedAppId = applicationId.Trim()
+    resolvedChannelId = resolveLastSessionChannelId(channelId)
+    key = lastSessionRegistryKey(trimmedAppId, resolvedChannelId)
+    if (key = "")
+        return ""
+    end if
     section = CreateObject("roRegistrySection", "datadogroku")
-    sessionId = section.Read("lastSession")
-    if (sessionId <> "")
-        section.Delete("lastSession")
-        section.Flush()
+    if (section = invalid)
+        return ""
+    end if
+    sessionId = parseLastSessionRecord(section.Read(key), trimmedAppId, resolvedChannelId)
+    if (sessionId = invalid)
+        return ""
+    end if
+    if (section.Delete(key))
+        if (not section.Flush())
+            ddLogWarning("RumHelper: failed to flush last-session registry section after take")
+        end if
+    else
+        ddLogWarning("RumHelper: failed to delete last-session registry entry on take")
     end if
     return sessionId
 end function
