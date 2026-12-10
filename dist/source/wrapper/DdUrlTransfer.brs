@@ -538,17 +538,18 @@ function __DdUrlTransfer_builder()
         return m.roUrlTransfer.SetHeaders(nameValueMap)
     end function
     ' ----------------------------------------------------------------
-    ' Initializes the object to be sent to the Roku client certificate.
+    ' @deprecated Roku deprecated roHttpAgent.InitClientCertificates() in
+    ' Roku OS 16.0, and Static Analysis will block channel publishing
+    ' starting April 1, 2027. Use the ChannelStore node's
+    ' getDeviceAttestationToken command instead.
+    ' This method is now a no-op kept for backward compatibility and
+    ' always returns false.
     '
-    ' The Roku Developer Dashboard includes a link for downloading the
-    ' RokuTV Certification Authority. This CA can be passed to a channel
-    ' through this function.
-    '
-    ' @return (boolean) A flag indicating whether the object sent to to
-    ' the Roku client certificate was successfully initialized.
+    ' @return (boolean) Always returns false.
     ' ----------------------------------------------------------------
     instance.InitClientCertificates = function() as boolean
-        return m.roUrlTransfer.InitClientCertificates()
+        ddLogWarning("DdUrlTransfer.InitClientCertificates() is deprecated and is now a no-op (Roku deprecated roHttpAgent.InitClientCertificates() in Roku OS 16.0). Use the ChannelStore node's getDeviceAttestationToken command instead.")
+        return false
     end function
     ' ----------------------------------------------------------------
     ' Set the certificates file used for SSL to the specified .pem file.

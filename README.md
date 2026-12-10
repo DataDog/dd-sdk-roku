@@ -178,6 +178,8 @@ For example, here's how to do a `GetToString` call:
     result = ddUrlTransfer.GetToString()
 ```
 
+> **Note:** `InitClientCertificates()` on `datadogroku_DdUrlTransfer` is deprecated following Roku OS 16.0's deprecation of `roHttpAgent.InitClientCertificates()`. It is now a no-op that logs a warning and always returns `false`. For device attestation, use Roku's `ChannelStore` node `getDeviceAttestationToken` command instead.
+
 For **asynchronous requests**, there's no automatic instrumentation yet, so you need to track each resource manually. The following code snippet shows how to report the request as a RUM Resource:
 
 ```brightscript
