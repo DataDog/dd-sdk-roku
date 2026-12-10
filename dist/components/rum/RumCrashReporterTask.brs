@@ -158,6 +158,7 @@ sub sendCrashReportFromViewEventFile(filepath as string)
         count: 1
     }
     lastViewEvent.view.time_spent = timeSpentNs&
+    lastViewEvent.view.is_active = false
     ddLogInfo("RumCrashReporterTask, writing view update")
     m.top.writer.writeEvent = FormatJson(lastViewEvent)
 end sub

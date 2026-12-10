@@ -562,6 +562,7 @@ sub sendViewUpdate(context as object, writer as object)
             id: m.viewId
             url: m.top.viewUrl
             name: m.top.viewName
+            is_active: not m.stopped
             time_spent: timeSpentNs&
             action: {
                 count: m.actionCount
