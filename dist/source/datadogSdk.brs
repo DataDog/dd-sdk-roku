@@ -85,7 +85,56 @@ sub initialize(configuration as object, global as object)
     if (configuration.applicationId = invalid or configuration.applicationId = "")
         ddLogWarning("Trying to initialize the Datadog SDK without a RUM Application ID, please check your configuration.")
         return
-    else if (global.datadogRumAgent = invalid)
+    end if
+    if (configuration.ignoredExitEvents <> invalid and configuration.ignoredExitEvents.count() = 0)
+        ddLogWarning("configuration.ignoredExitEvents is empty; all exit statuses will be reported as crashes.")
+    end if
+    ' Publish global config before starting RumAgent so RumCrashReporterTask (spawned
+    ' in RumAgent.setup()) and DdUrlTransfer never observe missing fields.
+    global.addFields({
+        datadogTraceAgent: {
+            traceSampleRate: (function(configuration)
+                    __bsConsequent = configuration.traceSampleRate
+                    if __bsConsequent <> invalid then
+                        return __bsConsequent
+                    else
+                        return 100
+                    end if
+                end function)(configuration)
+            tracingHeaderTypes: (function(configuration)
+                    __bsConsequent = configuration.tracingHeaderTypes
+                    if __bsConsequent <> invalid then
+                        return __bsConsequent
+                    else
+                        return {}
+                    end if
+                end function)(configuration)
+            traceContextInjection: (function(configuration)
+                    __bsConsequent = configuration.traceContextInjection
+                    if __bsConsequent <> invalid then
+                        return __bsConsequent
+                    else
+                        return "sampled"
+                    end if
+                end function)(configuration)
+        }
+        datadogIgnoredExitEvents: (function(configuration)
+                __bsConsequent = configuration.ignoredExitEvents
+                if __bsConsequent <> invalid then
+                    return __bsConsequent
+                else
+                    return [
+                        "EXIT_UNKNOWN"
+                        "EXIT_POWER_MODE"
+                        "EXIT_IDLE_AUTO_EXIT"
+                        "EXIT_DIAL_DELETE"
+                        "EXIT_USER_KILL"
+                        "EXIT_USER_NAV"
+                    ]
+                end if
+            end function)(configuration)
+    })
+    if (global.datadogRumAgent = invalid)
         rumContext = publishGlobalSingleton(global, "datadogRumContext", {
             applicationId: configuration.applicationId
             instanceId: CreateObject("roDeviceInfo").GetRandomUUID()
@@ -156,52 +205,6 @@ sub initialize(configuration as object, global as object)
             ddLogVerbose("Another Logs agent was registered concurrently; discarding this candidate")
         end if
     end if
-    if (configuration.ignoredExitEvents <> invalid and configuration.ignoredExitEvents.count() = 0)
-        ddLogWarning("configuration.ignoredExitEvents is empty; all exit statuses will be reported as crashes.")
-    end if
-    global.addFields({
-        datadogTraceAgent: {
-            traceSampleRate: (function(configuration)
-                    __bsConsequent = configuration.traceSampleRate
-                    if __bsConsequent <> invalid then
-                        return __bsConsequent
-                    else
-                        return 100
-                    end if
-                end function)(configuration)
-            tracingHeaderTypes: (function(configuration)
-                    __bsConsequent = configuration.tracingHeaderTypes
-                    if __bsConsequent <> invalid then
-                        return __bsConsequent
-                    else
-                        return {}
-                    end if
-                end function)(configuration)
-            traceContextInjection: (function(configuration)
-                    __bsConsequent = configuration.traceContextInjection
-                    if __bsConsequent <> invalid then
-                        return __bsConsequent
-                    else
-                        return "sampled"
-                    end if
-                end function)(configuration)
-        }
-        datadogIgnoredExitEvents: (function(configuration)
-                __bsConsequent = configuration.ignoredExitEvents
-                if __bsConsequent <> invalid then
-                    return __bsConsequent
-                else
-                    return [
-                        "EXIT_UNKNOWN"
-                        "EXIT_POWER_MODE"
-                        "EXIT_IDLE_AUTO_EXIT"
-                        "EXIT_DIAL_DELETE"
-                        "EXIT_USER_KILL"
-                        "EXIT_USER_NAV"
-                    ]
-                end if
-            end function)(configuration)
-    })
 end sub
 
 ' ----------------------------------------------------------------
