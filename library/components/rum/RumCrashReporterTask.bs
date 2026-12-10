@@ -53,9 +53,11 @@ sub sendCrashReport()
         if (filePath = currentSessionlastViewEventFilePath)
             ddLogVerbose("Ignoring current session file: " + filename)
         else if (filename.Left(10) = "_last_view")
+            ddLogVerbose("Found last view file " + filePath)
             if (keep)
-                ddLogVerbose("Found last view file " + filePath)
                 sendCrashReportFromViewEventFile(filePath)
+            else
+                closeActiveViewFromViewEventFile(filePath)
             end if
             ddLogVerbose("Deleting file " + filePath)
             DeleteFile(filePath)
@@ -65,23 +67,52 @@ sub sendCrashReport()
 end sub
 
 ' ----------------------------------------------------------------
-' Sends a crash report linked to the view stored in the given path
+' Reads and parses the last known view event from the given path
 ' @param filepath (string) the path to the file holding the last known view event
+' @return (dynamic) the parsed view event associative array, or invalid
 ' ----------------------------------------------------------------
-sub sendCrashReportFromViewEventFile(filepath as string)
-
+function readLastViewEvent(filepath as string) as dynamic
     ddLogVerbose("Reading file " + filepath)
     lastViewEventJson = ReadAsciiFile(filepath)
     if (lastViewEventJson = "" or lastViewEventJson = invalid)
-        ddLogWarning("A crash was detected but the last known view is empty, ignoring")
-        return
+        ddLogWarning("The last known view is empty, ignoring")
+        return invalid
     end if
 
     ddLogVerbose("Parsing event from " + filepath)
     lastViewEvent = ParseJson(lastViewEventJson)
     if (lastViewEvent = invalid or lastViewEvent._dd = invalid or lastViewEvent.view = invalid or lastViewEvent.date = invalid)
-        ddLogError("A crash was detected but the last view event is invalid")
+        ddLogError("The last view event is invalid")
         ddLogError(lastViewEventJson)
+        return invalid
+    end if
+
+    return lastViewEvent
+end function
+
+' ----------------------------------------------------------------
+' Sends an inactive view update if the view stored in the given path is still active
+' @param filepath (string) the path to the file holding the last known view event
+' ----------------------------------------------------------------
+sub closeActiveViewFromViewEventFile(filepath as string)
+    lastViewEvent = readLastViewEvent(filepath)
+    if (lastViewEvent = invalid or lastViewEvent.view.is_active <> true)
+        return
+    end if
+
+    lastViewEvent._dd.document_version = (lastViewEvent._dd.document_version ?? 0) + 1
+    lastViewEvent.view.is_active = false
+    ddLogInfo("RumCrashReporterTask, closing active view from previous session")
+    m.top.writer.writeEvent = FormatJson(lastViewEvent)
+end sub
+
+' ----------------------------------------------------------------
+' Sends a crash report linked to the view stored in the given path
+' @param filepath (string) the path to the file holding the last known view event
+' ----------------------------------------------------------------
+sub sendCrashReportFromViewEventFile(filepath as string)
+    lastViewEvent = readLastViewEvent(filepath)
+    if (lastViewEvent = invalid)
         return
     end if
 
