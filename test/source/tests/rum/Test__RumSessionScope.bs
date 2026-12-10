@@ -46,6 +46,7 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenStartViewAfterMaxDurationIntoUnsampledSession_ThenClearPreviousLastViewSnapshot", RumSessionScopeTest__WhenStartViewAfterMaxDurationIntoUnsampledSession_ThenClearPreviousLastViewSnapshot, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount", RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
     this.addTest("WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession", RumSessionScopeTest__WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction", RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
 
     ' Vital event payload structure tests
     this.addTest("WhenHandleStartVitalEvent_ThenWriteCorrectPayload", RumSessionScopeTest__WhenHandleStartVitalEvent_ThenWriteCorrectPayload, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
@@ -1759,6 +1760,39 @@ function RumSessionScopeTest__WhenMismatchedStopViewAfterExpirationFollowedByUse
     renewedContext = m.testedScope@.getRumContext()
 
     ' Then (only the renewed view update is written, no expired action attached to the new session)
+    Assert.that(renewedContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(renewedContext.sessionState).isEqualTo("tracked")
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(renewedContext.sessionId)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and a pending tap action
+'  When: userActivity triggers a maxDurationMs rollover within the inactivity window
+'  Then: discards the pending action so it is not emitted under the renewed session id
+'        and rolls back view.action.count
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction() as string
+    ' Given
+    m.testedScope.inactivityThresholdMs = 1000
+    m.testedScope.maxDurationMs = 100
+    m.testedScope.sessionSampleRate = 100
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    actionEvent = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    m.testedScope@.handleEvent(actionEvent, m.mockWriter)
+
+    ' When (maxDurationMs elapses within inactivityThresholdMs, userActivity triggers rollover)
+    sleep(150)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "userActivity" }, m.mockWriter)
+    renewedContext = m.testedScope@.getRumContext()
+
+    ' Then (only the renewed view update is written, no pending action attributed to new session)
     Assert.that(renewedContext.sessionId).isNotEqualTo(initialSessionId)
     Assert.that(renewedContext.sessionState).isEqualTo("tracked")
     updates = m.mockWriter@.getFieldUpdates("writeEvent")

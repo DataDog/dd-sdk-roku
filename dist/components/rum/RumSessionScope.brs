@@ -55,13 +55,13 @@ sub handleEvent(event as object, writer as object)
     if (event.eventType = "startView")
         closeActiveViewBeforeStartView(event, writer, isFirstSession, isExpired)
     end if
-    updateSession(isInteraction, timestampMs&, isFirstSession, isExpired)
+    sessionRenewed = updateSession(isInteraction, timestampMs&, isFirstSession, isExpired)
     forwardedEvent = event
+    if (not isFirstSession and sessionRenewed and event.eventType <> "startView")
+        forwardedEvent = withSuppressActiveAction(event)
+    end if
     if (m.sessionState = "tracked")
         currentWriter = writer
-        if (not isFirstSession and isExpired and isInteraction and event.eventType <> "startView")
-            forwardedEvent = withSuppressActiveAction(event)
-        end if
     else if (event.eventType = "stopView" and m.wasTrackedBeforeExpiry)
         currentWriter = writer
         forwardedEvent = withSuppressActiveAction(event)
@@ -172,8 +172,9 @@ end function
 ' @param timestampMs& (longinteger) current event timestamp in milliseconds
 ' @param isFirstSession (boolean) whether no session has been initialized yet
 ' @param isExpired (boolean) whether the inactivity threshold has elapsed
+' @return (boolean) true if the session was renewed during this update
 ' ----------------------------------------------------------------
-sub updateSession(isInteraction as boolean, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean)
+function updateSession(isInteraction as boolean, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean) as boolean
     ddLogThread("RumSessionScope.updateSession()")
     sessionStartMs& = (function(m)
             __bsConsequent = m.sessionStartMs
@@ -185,9 +186,11 @@ sub updateSession(isInteraction as boolean, timestampMs& as longinteger, isFirst
         end function)(m)
     timeSinceSessionStartMs = timestampMs& - sessionStartMs&
     isTimedOut = timeSinceSessionStartMs >= m.top.maxDurationMs
+    didRenew = false
     if (isInteraction)
         if (isFirstSession or isExpired or isTimedOut)
             renewSession(timestampMs&)
+            didRenew = true
         end if
         m.lastInteractionTimestampMs& = timestampMs&
     else if (isExpired)
@@ -196,7 +199,8 @@ sub updateSession(isInteraction as boolean, timestampMs& as longinteger, isFirst
         end if
         m.sessionState = "expired"
     end if
-end sub
+    return didRenew
+end function
 
 ' ----------------------------------------------------------------
 ' Renews the internal session
