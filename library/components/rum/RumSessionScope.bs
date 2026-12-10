@@ -18,6 +18,7 @@ import "pkg:/source/rum/rumSessionState.bs"
 ' Initialize the component
 ' ----------------------------------------------------------------
 sub init()
+    m.wasTrackedBeforeExpiry = false
 end sub
 
 ' ----------------------------------------------------------------
@@ -46,6 +47,8 @@ sub handleEvent(event as object, writer as object)
 
     if (m.sessionState = RumSessionState.tracked)
         currentWriter = writer
+    else if (event.eventType = RawEvent.stopView and m.wasTrackedBeforeExpiry)
+        currentWriter = writer
     else
         currentWriter = { writer: "noOp", writeEvent: "" }
     end if
@@ -60,6 +63,7 @@ sub handleEvent(event as object, writer as object)
         m.top.activeView@.handleEvent(event, currentWriter)
         if (not m.top.activeView@.isActive())
             m.top.activeView = invalid
+            m.wasTrackedBeforeExpiry = false
         end if
     end if
 
@@ -102,6 +106,9 @@ sub updateSession(eventType as dynamic)
         end if
         m.lastInteractionTimestampMs& = timestampMs&
     else if (isExpired)
+        if (m.sessionState = RumSessionState.tracked)
+            m.wasTrackedBeforeExpiry = true
+        end if
         m.sessionState = RumSessionState.expired
     end if
 end sub
@@ -115,6 +122,7 @@ sub renewSession(timestamp& as longinteger)
     m.sessionId = CreateObject("roDeviceInfo").GetRandomUUID()
     m.sessionStartMs = timestamp&
     m.activeOperations = {}
+    m.wasTrackedBeforeExpiry = false
 
     rndSession = Rnd(100) ' Rnd(n) returns a number between 1 and n (both inclusive)
     if (rndSession <= m.top.sessionSampleRate)

@@ -16,6 +16,7 @@
 ' Initialize the component
 ' ----------------------------------------------------------------
 sub init()
+    m.wasTrackedBeforeExpiry = false
 end sub
 
 ' ----------------------------------------------------------------
@@ -42,6 +43,8 @@ sub handleEvent(event as object, writer as object)
     updateSession(event.eventType)
     if (m.sessionState = "tracked")
         currentWriter = writer
+    else if (event.eventType = "stopView" and m.wasTrackedBeforeExpiry)
+        currentWriter = writer
     else
         currentWriter = {
             writer: "noOp"
@@ -57,6 +60,7 @@ sub handleEvent(event as object, writer as object)
         m.top.activeView.callfunc("handleEvent", event, currentWriter)
         if (not m.top.activeView.callfunc("isActive", invalid))
             m.top.activeView = invalid
+            m.wasTrackedBeforeExpiry = false
         end if
     end if
     if (event.eventType = "startView")
@@ -118,6 +122,9 @@ sub updateSession(eventType as dynamic)
         end if
         m.lastInteractionTimestampMs& = timestampMs&
     else if (isExpired)
+        if (m.sessionState = "tracked")
+            m.wasTrackedBeforeExpiry = true
+        end if
         m.sessionState = "expired"
     end if
 end sub
@@ -131,6 +138,7 @@ sub renewSession(timestamp& as longinteger)
     m.sessionId = CreateObject("roDeviceInfo").GetRandomUUID()
     m.sessionStartMs = timestamp&
     m.activeOperations = {}
+    m.wasTrackedBeforeExpiry = false
     rndSession = Rnd(100) ' Rnd(n) returns a number between 1 and n (both inclusive)
     if (rndSession <= m.top.sessionSampleRate)
         m.sessionState = "tracked"
