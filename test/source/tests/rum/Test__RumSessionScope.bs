@@ -37,6 +37,18 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenHandleUserActivityEventAfterExpiration_ThenRenewSession", RumSessionScopeTest__WhenHandleUserActivityEventAfterExpiration_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleUserActivityEvent_ThenWriteViewUpdate", RumSessionScopeTest__WhenHandleUserActivityEvent_ThenWriteViewUpdate, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
 
+    this.addTest("WhenHandleStopViewAfterExpiration_ThenWriteInactiveViewUpdate", RumSessionScopeTest__WhenHandleStopViewAfterExpiration_ThenWriteInactiveViewUpdate, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStopViewAfterEarlierExpiredEvent_ThenWriteInactiveViewUpdate", RumSessionScopeTest__WhenHandleStopViewAfterEarlierExpiredEvent_ThenWriteInactiveViewUpdate, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStopViewAfterExpirationInNotTrackedSession_ThenDoNotWriteViewUpdate", RumSessionScopeTest__WhenHandleStopViewAfterExpirationInNotTrackedSession_ThenDoNotWriteViewUpdate, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStopViewAfterExpirationWithActiveAction_ThenSuppressExpiredAction", RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithActiveAction_ThenSuppressExpiredAction, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStartViewAfterExpirationWithTrackedReplacement_ThenCloseOldViewUnderOriginalSession", RumSessionScopeTest__WhenHandleStartViewAfterExpirationWithTrackedReplacement_ThenCloseOldViewUnderOriginalSession, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStartViewAfterExpirationWithUnsampledReplacement_ThenCloseOldViewUnderOriginalSession", RumSessionScopeTest__WhenHandleStartViewAfterExpirationWithUnsampledReplacement_ThenCloseOldViewUnderOriginalSession, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenStartViewAfterMaxDurationIntoUnsampledSession_ThenClearPreviousLastViewSnapshot", RumSessionScopeTest__WhenStartViewAfterMaxDurationIntoUnsampledSession_ThenClearPreviousLastViewSnapshot, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
+    this.addTest("WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount", RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession", RumSessionScopeTest__WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction", RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount", RumSessionScopeTest__WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+
     ' Vital event payload structure tests
     this.addTest("WhenHandleStartVitalEvent_ThenWriteCorrectPayload", RumSessionScopeTest__WhenHandleStartVitalEvent_ThenWriteCorrectPayload, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleSucceedVitalEvent_ThenWriteCorrectPayload", RumSessionScopeTest__WhenHandleSucceedVitalEvent_ThenWriteCorrectPayload, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
@@ -1408,5 +1420,420 @@ function RumSessionScopeTest__WhenHandleUserActivityEvent_ThenWriteViewUpdate() 
     Assert.that(viewEvent).isNotInvalid()
     Assert.that(viewEvent.type).isEqualTo("view")
     Assert.that(viewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view
+'  When: handling a stopView event after session inactivity expiry
+'  Then: writes the final inactive view update and discards the view scope
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStopViewAfterExpiration_ThenWriteInactiveViewUpdate() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("expired")
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view
+'  When: an earlier non-interactive event expires the session, then stopView arrives
+'  Then: drops the expired non-interactive event but writes the final inactive view update
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStopViewAfterEarlierExpiredEvent_ThenWriteInactiveViewUpdate() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    errorEvent = { mock: "event", eventType: "addError", exception: { message: "late error" } }
+    resourceEvent = {
+        mock: "event",
+        eventType: "addResource",
+        resource: { url: "https://example.com/late", method: "GET", status: "ok", httpCode: 200, transferTime: 0.1 }
+    }
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(errorEvent, m.mockWriter)
+    m.testedScope@.handleEvent(resourceEvent, m.mockWriter)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("expired")
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+    Assert.that(viewEvent.view.error.count).isEqualTo(0)
+    Assert.that(viewEvent.view.resource.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active view in a not-tracked session
+'  When: handling a stopView event after session inactivity expiry
+'  Then: discards the view scope without writing any view update
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStopViewAfterExpirationInNotTrackedSession_ThenDoNotWriteViewUpdate() as string
+    ' Given
+    m.global.addFields({ datadogContext: {}, datadogUserInfo: {} })
+    m.mockParentScope@.stubCall("getRumContext", { _ph: invalid }, {
+        applicationId: IG_GetString(32),
+        service: IG_GetString(32),
+        applicationVersion: IG_GetString(16),
+        deviceName: IG_GetString(16),
+        deviceModel: IG_GetString(16),
+        osVersion: IG_GetString(16),
+        osVersionMajor: IG_GetString(16)
+    })
+    m.testedScope.sessionSampleRate = 0
+    fakeViewName = IG_GetString(16)
+    fakeViewUrl = "https://" + IG_GetString(32)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "startView", viewName: fakeViewName, viewUrl: fakeViewUrl }, m.mockWriter)
+    stopEvent = { mock: "event", eventType: "stopView", viewName: fakeViewName, viewUrl: fakeViewUrl }
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("expired")
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and an active action
+'  When: a mismatched stopView then a matching stopView arrive after session expiry
+'  Then: mismatched stopView emits nothing and keeps the view; matching stopView writes
+'        only the final inactive view update without flushing the expired action
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithActiveAction_ThenSuppressExpiredAction() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    actionEvent = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    m.testedScope@.handleEvent(actionEvent, m.mockWriter)
+    wrongStopEvent = { mock: "event", eventType: "stopView", viewName: "OtherView", viewUrl: "https://other.example.com" }
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    ' When (mismatched stop after expiry)
+    sleep(150)
+    m.testedScope@.handleEvent(wrongStopEvent, m.mockWriter)
+
+    ' Then (nothing written and view stays active)
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+    Assert.that(m.mockWriter@.getFieldUpdates("writeEvent")).hasSize(0)
+
+    ' When (matching stop after expiry)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then (only the final inactive view update is written, no action event)
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view
+'  When: startView arrives after session expiry and the replacement session is tracked
+'  Then: closes the outgoing view with its original session id before starting the new view
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStartViewAfterExpirationWithTrackedReplacement_ThenCloseOldViewUnderOriginalSession() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    nextViewName = IG_GetString(16)
+    nextViewUrl = "https://" + IG_GetString(32)
+    startNextViewEvent = { mock: "event", eventType: "startView", viewName: nextViewName, viewUrl: nextViewUrl }
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(startNextViewEvent, m.mockWriter)
+    newContext = m.testedScope@.getRumContext()
+    m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+
+    ' Then
+    Assert.that(newContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(newContext.sessionState).isEqualTo("tracked")
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+    Assert.that(m.testedScope.activeView.viewUrl).isEqualTo(nextViewUrl)
+
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    closedViewEvent = ParseJson(updates[0])
+    Assert.that(closedViewEvent).isNotInvalid()
+    Assert.that(closedViewEvent.type).isEqualTo("view")
+    Assert.that(closedViewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(closedViewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    Assert.that(closedViewEvent.view.is_active).isEqualTo(false)
+
+    newViewEvent = ParseJson(updates[1])
+    Assert.that(newViewEvent).isNotInvalid()
+    Assert.that(newViewEvent.type).isEqualTo("view")
+    Assert.that(newViewEvent.session.id).isEqualTo(newContext.sessionId)
+    Assert.that(newViewEvent.view.url).isEqualTo(nextViewUrl)
+    Assert.that(newViewEvent.view.is_active).isEqualTo(true)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view
+'  When: startView arrives after session expiry and the replacement session is unsampled
+'  Then: still closes the outgoing tracked view under its original session id
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStartViewAfterExpirationWithUnsampledReplacement_ThenCloseOldViewUnderOriginalSession() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    m.testedScope.sessionSampleRate = 0
+    nextViewName = IG_GetString(16)
+    nextViewUrl = "https://" + IG_GetString(32)
+    startNextViewEvent = { mock: "event", eventType: "startView", viewName: nextViewName, viewUrl: nextViewUrl }
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(startNextViewEvent, m.mockWriter)
+    newContext = m.testedScope@.getRumContext()
+    m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+
+    ' Then
+    Assert.that(newContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(newContext.sessionState).isEqualTo("not_tracked")
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+    Assert.that(m.testedScope.activeView.viewUrl).isEqualTo(nextViewUrl)
+
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    closedViewEvent = ParseJson(updates[0])
+    Assert.that(closedViewEvent).isNotInvalid()
+    Assert.that(closedViewEvent.type).isEqualTo("view")
+    Assert.that(closedViewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(closedViewEvent.view.url).isEqualTo(m.fakeViewUrl)
+    Assert.that(closedViewEvent.view.is_active).isEqualTo(false)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view whose session hits maxDurationMs
+'  When: startView renews into an unsampled replacement session and receives its initial keepAlive
+'  Then: closes the outgoing view under its original session id and clears the persisted snapshot
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenStartViewAfterMaxDurationIntoUnsampledSession_ThenClearPreviousLastViewSnapshot() as string
+    ' Given
+    fakeInstanceId = IG_GetString(32)
+    m.global.addFields({ datadogRumContext: {}, datadogContext: {}, datadogUserInfo: {} })
+    m.global.setField("datadogRumContext", { instanceId: fakeInstanceId })
+    m.mockParentScope@.stubCall("getRumContext", { _ph: invalid }, {
+        applicationId: IG_GetString(32),
+        service: IG_GetString(32),
+        applicationVersion: IG_GetString(16),
+        deviceName: IG_GetString(16),
+        deviceModel: IG_GetString(16),
+        osVersion: IG_GetString(16),
+        osVersionMajor: IG_GetString(16)
+    })
+    datadogroku_mkDirs(datadogroku_trackFolderPath("rum"))
+    m.testedScope.inactivityThresholdMs = 1000
+    m.testedScope.maxDurationMs = 100
+    m.testedScope.sessionSampleRate = 100
+
+    firstViewName = IG_GetString(16)
+    firstViewUrl = "https://" + IG_GetString(32)
+    nextViewName = IG_GetString(16)
+    nextViewUrl = "https://" + IG_GetString(32)
+    lastViewFilePath = datadogroku_lastViewEventFilePath(fakeInstanceId)
+
+    m.testedScope@.handleEvent({ mock: "event", eventType: "startView", viewName: firstViewName, viewUrl: firstViewUrl }, m.mockWriter)
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+
+    ' When (maxDurationMs elapses within inactivityThresholdMs, then startView resamples to 0%)
+    sleep(150)
+    m.testedScope.sessionSampleRate = 0
+    m.testedScope@.handleEvent({ mock: "event", eventType: "startView", viewName: nextViewName, viewUrl: nextViewUrl }, m.mockWriter)
+    newContext = m.testedScope@.getRumContext()
+
+    ' Outgoing tracked close wrote the snapshot for the first view before renewal
+    Assert.that(lastViewFilePath).exists()
+
+    ' Initial keepAlive on the unsampled replacement view clears the stale snapshot
+    m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+
+    ' Then
+    Assert.that(newContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(newContext.sessionState).isEqualTo("not_tracked")
+    Assert.that(lastViewFilePath).doesNotExist()
+
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    closedViewEvent = ParseJson(updates[0])
+    Assert.that(closedViewEvent).isNotInvalid()
+    Assert.that(closedViewEvent.type).isEqualTo("view")
+    Assert.that(closedViewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(closedViewEvent.view.url).isEqualTo(firstViewUrl)
+    Assert.that(closedViewEvent.view.is_active).isEqualTo(false)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view, a submitted custom action, and a pending tap action
+'  When: stopView arrives after session expiry
+'  Then: discards the pending action and reports only the submitted action count in the final view update
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    customActionEvent = { mock: "event", eventType: "addAction", action: { type: "custom", target: "bookmark" } }
+    pendingActionEvent = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    m.testedScope@.handleEvent(customActionEvent, m.mockWriter)
+    m.testedScope@.handleEvent(pendingActionEvent, m.mockWriter)
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    actionEvent = ParseJson(updates[0])
+    Assert.that(actionEvent).isNotInvalid()
+    Assert.that(actionEvent.type).isEqualTo("action")
+
+    viewEvent = ParseJson(updates[1])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+    Assert.that(viewEvent.view.action.count).isEqualTo(1)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and a pending tap action
+'  When: a mismatched stopView arrives after session expiry, then userActivity renews the session
+'  Then: discards the expired pending action without emitting it under the renewed session id
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    actionEvent = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    m.testedScope@.handleEvent(actionEvent, m.mockWriter)
+    wrongStopEvent = { mock: "event", eventType: "stopView", viewName: "OtherView", viewUrl: "https://other.example.com" }
+
+    ' When (mismatched stop after expiry, followed by userActivity renewing session)
+    sleep(150)
+    m.testedScope@.handleEvent(wrongStopEvent, m.mockWriter)
+
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+    Assert.that(m.mockWriter@.getFieldUpdates("writeEvent")).hasSize(0)
+
+    m.testedScope@.handleEvent({ mock: "event", eventType: "userActivity" }, m.mockWriter)
+    renewedContext = m.testedScope@.getRumContext()
+
+    ' Then (only the renewed view update is written, no expired action attached to the new session)
+    Assert.that(renewedContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(renewedContext.sessionState).isEqualTo("tracked")
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(renewedContext.sessionId)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and a pending tap action
+'  When: userActivity triggers a maxDurationMs rollover within the inactivity window
+'  Then: discards the pending action so it is not emitted under the renewed session id
+'        and rolls back view.action.count
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction() as string
+    ' Given
+    m.testedScope.inactivityThresholdMs = 1000
+    m.testedScope.maxDurationMs = 100
+    m.testedScope.sessionSampleRate = 100
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    actionEvent = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    m.testedScope@.handleEvent(actionEvent, m.mockWriter)
+
+    ' When (maxDurationMs elapses within inactivityThresholdMs, userActivity triggers rollover)
+    sleep(150)
+    m.testedScope@.handleEvent({ mock: "event", eventType: "userActivity" }, m.mockWriter)
+    renewedContext = m.testedScope@.getRumContext()
+
+    ' Then (only the renewed view update is written, no pending action attributed to new session)
+    Assert.that(renewedContext.sessionId).isNotEqualTo(initialSessionId)
+    Assert.that(renewedContext.sessionState).isEqualTo("tracked")
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(renewedContext.sessionId)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and two rapid tap actions
+'  When: the session expires and stopView closes the view while the first tap is pending
+'  Then: discards the single pending action and reports view.action.count = 0
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    firstTap = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    secondTap = { mock: "event", eventType: "addAction", action: { type: "tap", target: "pause" } }
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    m.testedScope@.handleEvent(firstTap, m.mockWriter)
+    m.testedScope@.handleEvent(secondTap, m.mockWriter)
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
     return ""
 end function

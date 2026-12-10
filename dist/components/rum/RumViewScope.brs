@@ -66,16 +66,6 @@ end function
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub handleEvent(event as object, writer as object)
-    if (m.top.activeAction <> invalid)
-        ddLogVerbose("Delegate to child")
-        m.top.activeAction.callfunc("handleEvent", event, writer)
-        if (not m.top.activeAction.callfunc("isActive", invalid))
-            ddLogVerbose("No child anymore")
-            m.top.activeAction = invalid
-        else
-            ddLogVerbose("Child still active")
-        end if
-    end if
     context = (function(event)
             __bsConsequent = event.context
             if __bsConsequent <> invalid then
@@ -84,6 +74,30 @@ sub handleEvent(event as object, writer as object)
                 return {}
             end if
         end function)(event)
+    if (event.eventType = "stopView" and (m.top.viewUrl <> event.viewUrl or m.stopped))
+        if (event.suppressActiveAction = true)
+            discardActiveAction()
+        end if
+        stopView(event.viewName, event.viewUrl, context, writer)
+        return
+    end if
+    if (m.top.activeAction <> invalid)
+        if (event.suppressActiveAction = true)
+            discardActiveAction()
+        else
+            ddLogVerbose("Delegate to child")
+            m.top.activeAction.callfunc("handleEvent", event, writer)
+            if (not m.top.activeAction.callfunc("isActive", invalid))
+                ddLogVerbose("No child anymore")
+                m.top.activeAction = invalid
+                if (isNoOpWriter(writer) and m.actionCount > 0)
+                    m.actionCount--
+                end if
+            else
+                ddLogVerbose("Child still active")
+            end if
+        end if
+    end if
     if (event.eventType = "stopView")
         stopView(event.viewName, event.viewUrl, context, writer)
     else if (event.eventType = "startView")
@@ -95,9 +109,54 @@ sub handleEvent(event as object, writer as object)
     else if (event.eventType = "addAction")
         addAction(event.action, context, writer)
     else if (event.eventType = "keepAlive")
-        sendViewUpdate(context, writer)
+        if (not isNoOpWriter(writer))
+            sendViewUpdate(context, writer)
+        else if (writer.preserveLastView <> true)
+            clearLastViewSnapshot()
+        end if
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
+    end if
+end sub
+
+' ----------------------------------------------------------------
+' Returns whether the given writer is the session scope's no-op writer
+' @param writer (object) the writer node or no-op placeholder
+' @return (boolean) true if writes to this writer are dropped
+' ----------------------------------------------------------------
+function isNoOpWriter(writer as object) as boolean
+    return type(writer) = "roAssociativeArray" and writer.writer = "noOp"
+end function
+
+' ----------------------------------------------------------------
+' Discards a pending active action without emitting it and rolls back its view count
+' ----------------------------------------------------------------
+sub discardActiveAction()
+    if (m.top.activeAction = invalid)
+        return
+    end if
+    m.top.activeAction.callfunc("handleEvent", {
+        eventType: "stopView"
+    }, {
+        writer: "noOp"
+        writeEvent: ""
+    })
+    m.top.activeAction = invalid
+    if (m.actionCount > 0)
+        m.actionCount--
+    end if
+end sub
+
+' ----------------------------------------------------------------
+' Deletes the persisted last-known view snapshot for this instance
+' ----------------------------------------------------------------
+sub clearLastViewSnapshot()
+    if (m.instanceId <> invalid and m.instanceId <> "")
+        path = lastViewEventFilePath(m.instanceId)
+        ddLogInfo("Session not tracked, clear last known view")
+        DeleteFile(path)
+    else
+        ddLogWarning("Invalid or empty instance id... ignoring for now")
     end if
 end sub
 
@@ -139,6 +198,9 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addError(exception as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (exception.type <> invalid)
         errorType = exception.type
     else if (exception.number <> invalid)
@@ -233,6 +295,9 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addResource(resource as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (isValidResource(resource))
         sendResource(resource, context, writer)
     else
@@ -247,16 +312,20 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addAction(action as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (action.type = "custom")
         sendCustomAction(action.target, context, writer)
+        m.actionCount++
     else if (m.top.activeAction = invalid)
         m.top.activeAction = CreateObject("roSGNode", "RumActionScope")
         m.top.activeAction.target = action.target
         m.top.activeAction.actionType = action.type
         m.top.activeAction.parentScope = m.top
         m.top.activeAction.context = context
+        m.actionCount++
     end if
-    m.actionCount++
 end sub
 
 ' ----------------------------------------------------------------
@@ -562,6 +631,7 @@ sub sendViewUpdate(context as object, writer as object)
             id: m.viewId
             url: m.top.viewUrl
             name: m.top.viewName
+            is_active: not m.stopped
             time_spent: timeSpentNs&
             action: {
                 count: m.actionCount
