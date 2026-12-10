@@ -75,24 +75,27 @@ sub handleEvent(event as object, writer as object)
             end if
         end function)(event)
     if (event.eventType = "stopView" and (m.top.viewUrl <> event.viewUrl or m.stopped))
+        if (event.suppressActiveAction = true)
+            discardActiveAction()
+        end if
         stopView(event.viewName, event.viewUrl, context, writer)
         return
     end if
     if (m.top.activeAction <> invalid)
-        ddLogVerbose("Delegate to child")
-        actionWriter = writer
         if (event.suppressActiveAction = true)
-            actionWriter = {
-                writer: "noOp"
-                writeEvent: ""
-            }
-        end if
-        m.top.activeAction.callfunc("handleEvent", event, actionWriter)
-        if (not m.top.activeAction.callfunc("isActive", invalid))
-            ddLogVerbose("No child anymore")
-            m.top.activeAction = invalid
+            discardActiveAction()
         else
-            ddLogVerbose("Child still active")
+            ddLogVerbose("Delegate to child")
+            m.top.activeAction.callfunc("handleEvent", event, writer)
+            if (not m.top.activeAction.callfunc("isActive", invalid))
+                ddLogVerbose("No child anymore")
+                m.top.activeAction = invalid
+                if (isNoOpWriter(writer) and m.actionCount > 0)
+                    m.actionCount--
+                end if
+            else
+                ddLogVerbose("Child still active")
+            end if
         end if
     end if
     if (event.eventType = "stopView")
@@ -124,6 +127,25 @@ end sub
 function isNoOpWriter(writer as object) as boolean
     return type(writer) = "roAssociativeArray" and writer.writer = "noOp"
 end function
+
+' ----------------------------------------------------------------
+' Discards a pending active action without emitting it and rolls back its view count
+' ----------------------------------------------------------------
+sub discardActiveAction()
+    if (m.top.activeAction = invalid)
+        return
+    end if
+    m.top.activeAction.callfunc("handleEvent", {
+        eventType: "stopView"
+    }, {
+        writer: "noOp"
+        writeEvent: ""
+    })
+    m.top.activeAction = invalid
+    if (m.actionCount > 0)
+        m.actionCount--
+    end if
+end sub
 
 ' ----------------------------------------------------------------
 ' Deletes the persisted last-known view snapshot for this instance

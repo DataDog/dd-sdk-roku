@@ -51,13 +51,17 @@ sub handleEvent(event as object, writer as object)
             end if
         end function)(m)
     isExpired = (timestampMs& - lastInteractionMs&) >= m.top.inactivityThresholdMs
+    isInteraction = (event.eventType = "startView") or (event.eventType = "addAction") or (event.eventType = "resetSession") or (event.eventType = "userActivity")
     if (event.eventType = "startView")
         closeActiveViewBeforeStartView(event, writer, isFirstSession, isExpired)
     end if
-    updateSession(event.eventType, timestampMs&, isFirstSession, isExpired)
+    updateSession(isInteraction, timestampMs&, isFirstSession, isExpired)
     forwardedEvent = event
     if (m.sessionState = "tracked")
         currentWriter = writer
+        if (not isFirstSession and isExpired and isInteraction and event.eventType <> "startView")
+            forwardedEvent = withSuppressActiveAction(event)
+        end if
     else if (event.eventType = "stopView" and m.wasTrackedBeforeExpiry)
         currentWriter = writer
         forwardedEvent = withSuppressActiveAction(event)
@@ -164,14 +168,13 @@ end function
 
 ' ----------------------------------------------------------------
 ' Updates the internal session info based on Datadog logic
-' @param eventType (dynamic) the raw event type
+' @param isInteraction (boolean) whether the event is a user interaction
 ' @param timestampMs& (longinteger) current event timestamp in milliseconds
 ' @param isFirstSession (boolean) whether no session has been initialized yet
 ' @param isExpired (boolean) whether the inactivity threshold has elapsed
 ' ----------------------------------------------------------------
-sub updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean)
+sub updateSession(isInteraction as boolean, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean)
     ddLogThread("RumSessionScope.updateSession()")
-    isInteraction = (eventType = "startView") or (eventType = "addAction") or (eventType = "resetSession") or (eventType = "userActivity")
     sessionStartMs& = (function(m)
             __bsConsequent = m.sessionStartMs
             if __bsConsequent <> invalid then
