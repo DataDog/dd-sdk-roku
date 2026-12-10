@@ -82,7 +82,7 @@ function readLastViewEvent(filepath as string) as dynamic
     end if
     ddLogVerbose("Parsing event from " + filepath)
     lastViewEvent = ParseJson(lastViewEventJson)
-    if (lastViewEvent = invalid or lastViewEvent._dd = invalid or lastViewEvent.view = invalid or lastViewEvent.date = invalid)
+    if (type(lastViewEvent) <> "roAssociativeArray" or type(lastViewEvent._dd) <> "roAssociativeArray" or type(lastViewEvent.view) <> "roAssociativeArray" or not isTimestamp(lastViewEvent.date))
         ddLogError("The last view event is invalid")
         ddLogError(lastViewEventJson)
         return invalid
@@ -99,14 +99,11 @@ sub closeActiveViewFromViewEventFile(filepath as string)
     if (lastViewEvent = invalid or lastViewEvent.view.is_active <> true)
         return
     end if
-    lastViewEvent._dd.document_version = ((function(lastViewEvent)
-            __bsConsequent = lastViewEvent._dd.document_version
-            if __bsConsequent <> invalid then
-                return __bsConsequent
-            else
-                return 0
-            end if
-        end function)(lastViewEvent)) + 1
+    documentVersion = 0
+    if (isTimestamp(lastViewEvent._dd.document_version))
+        documentVersion = lastViewEvent._dd.document_version
+    end if
+    lastViewEvent._dd.document_version = documentVersion + 1
     lastViewEvent.view.is_active = false
     ddLogInfo("RumCrashReporterTask, closing active view from previous session")
     m.top.writer.writeEvent = FormatJson(lastViewEvent)
@@ -121,14 +118,15 @@ sub sendCrashReportFromViewEventFile(filepath as string)
     if (lastViewEvent = invalid)
         return
     end if
-    timeSpentNs& = ((function(lastViewEvent)
-            __bsConsequent = lastViewEvent.view.time_spent
-            if __bsConsequent <> invalid then
-                return __bsConsequent
-            else
-                return 0
-            end if
-        end function)(lastViewEvent)) + millisToNanos(100) ' 100 ms after last known timestamp
+    if (type(lastViewEvent.application) <> "roAssociativeArray" or type(lastViewEvent.session) <> "roAssociativeArray")
+        ddLogError("The last view event is missing application or session details")
+        return
+    end if
+    previousTimeSpentNs& = 0
+    if (isTimestamp(lastViewEvent.view.time_spent))
+        previousTimeSpentNs& = lastViewEvent.view.time_spent
+    end if
+    timeSpentNs& = previousTimeSpentNs& + millisToNanos(100) ' 100 ms after last known timestamp
     timeSpentMs& = nanosToMillis(timeSpentNs&)
     timestamp& = timeSpentMs& + lastViewEvent.date
     crashEvent = {
@@ -173,23 +171,17 @@ sub sendCrashReportFromViewEventFile(filepath as string)
     ddLogInfo("RumCrashReporterTask, writing crash")
     m.top.writer.writeEvent = FormatJson(crashEvent)
     sleep(50)
-    lastViewEvent._dd.document_version = ((function(lastViewEvent)
-            __bsConsequent = lastViewEvent._dd.document_version
-            if __bsConsequent <> invalid then
-                return __bsConsequent
-            else
-                return 0
-            end if
-        end function)(lastViewEvent)) + 1
+    documentVersion = 0
+    if (isTimestamp(lastViewEvent._dd.document_version))
+        documentVersion = lastViewEvent._dd.document_version
+    end if
+    previousErrorCount = 0
+    if (type(lastViewEvent.view.error) = "roAssociativeArray" and isTimestamp(lastViewEvent.view.error.count))
+        previousErrorCount = lastViewEvent.view.error.count
+    end if
+    lastViewEvent._dd.document_version = documentVersion + 1
     lastViewEvent.view.error = {
-        count: ((function(lastViewEvent)
-                __bsConsequent = lastViewEvent.view.error.count
-                if __bsConsequent <> invalid then
-                    return __bsConsequent
-                else
-                    return 0
-                end if
-            end function)(lastViewEvent)) + 1
+        count: previousErrorCount + 1
     }
     lastViewEvent.view.crash = {
         count: 1

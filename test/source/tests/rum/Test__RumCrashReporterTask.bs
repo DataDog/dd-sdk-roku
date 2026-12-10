@@ -27,6 +27,7 @@ function TestSuite__RumCrashReporterTask() as object
     this.addTest("WhenExitreasonIsEmptyAndLastViewIsActive_ThenWriteInactiveViewEvent", RumCrashReporterTaskTest__WhenExitreasonIsEmptyAndLastViewIsActive_ThenWriteInactiveViewEvent, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenLastViewIsMissing_ThenDoNothing", RumCrashReporterTaskTest__WhenLastViewIsMissing_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenLastViewIsInvalid_ThenDoNothing", RumCrashReporterTaskTest__WhenLastViewIsInvalid_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenIgnoredExitHasMalformedAndValidLastViews_ThenCloseValidViewWithoutAborting", RumCrashReporterTaskTest__WhenIgnoredExitHasMalformedAndValidLastViews_ThenCloseValidViewWithoutAborting, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
 
     return this
 end function
@@ -954,5 +955,71 @@ function RumCrashReporterTaskTest__WhenLastViewIsInvalid_ThenDoNothing() as stri
     updates = m.mockWriter@.getFieldUpdates("writeEvent")
     Assert.that(updates).hasSize(0)
     Assert.that(lastViewFilePath).doesNotExist()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumCrashReporterTask with both a malformed and a valid active _last_view file
+'  When: exit reason is ignored
+'  Then: deletes the malformed file without aborting and still closes the valid active view
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenIgnoredExitHasMalformedAndValidLastViews_ThenCloseValidViewWithoutAborting() as string
+    ' Given
+    malformedFilePath = datadogroku_lastViewEventFilePath("000_malformed_" + IG_GetString(8))
+    WriteAsciiFile(malformedFilePath, FormatJson({ _dd: {}, view: "bad", date: 1 }))
+
+    fakePreviousViewEvent = {
+        _dd: {
+            document_version: IG_GetInteger()
+        },
+        application: {
+            id: IG_GetString(16)
+        },
+        context: m.global.datadogContext,
+        date: IG_GetLongInteger(),
+        device: m.fakeDevice,
+        os: m.fakeOs,
+        service: m.fakeGlobalContext,
+        session: {
+            has_replay: false,
+            id: IG_GetString(16),
+            type: "user"
+        },
+        source: IG_GetString(16),
+        type: "view",
+        usr: m.fakeGlobalUserInfo,
+        version: IG_GetString(16),
+        view: {
+            id: IG_GetString(16),
+            url: IG_GetString(16),
+            name: IG_GetString(16),
+            is_active: true,
+            time_spent: IG_GetInteger(),
+            action: { count: IG_GetInteger() },
+            crash: { count: 0 },
+            error: { count: IG_GetInteger() },
+            resource: { count: IG_GetInteger() }
+        }
+    }
+    validFilePath = datadogroku_lastViewEventFilePath("zzz_valid_" + IG_GetString(8))
+    WriteAsciiFile(validFilePath, FormatJson(fakePreviousViewEvent))
+    m.testedTask.lastExitOrTerminationReason = "EXIT_USER_NAV"
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(100)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent._dd.document_version).isEqualTo(fakePreviousViewEvent._dd.document_version + 1)
+    Assert.that(viewEvent.view.id).isEqualTo(fakePreviousViewEvent.view.id)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
+
+    Assert.that(malformedFilePath).doesNotExist()
+    Assert.that(validFilePath).doesNotExist()
     return ""
 end function

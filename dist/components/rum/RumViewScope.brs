@@ -81,7 +81,7 @@ sub handleEvent(event as object, writer as object)
     if (m.top.activeAction <> invalid)
         ddLogVerbose("Delegate to child")
         actionWriter = writer
-        if (not isNoOpWriter(writer) and (event.eventType = "stopView" or event.eventType = "startView") and isSessionExpired())
+        if (event.suppressActiveAction = true)
             actionWriter = {
                 writer: "noOp"
                 writeEvent: ""
@@ -108,6 +108,8 @@ sub handleEvent(event as object, writer as object)
     else if (event.eventType = "keepAlive")
         if (not isNoOpWriter(writer))
             sendViewUpdate(context, writer)
+        else if (writer.preserveLastView <> true)
+            clearLastViewSnapshot()
         end if
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
@@ -124,18 +126,17 @@ function isNoOpWriter(writer as object) as boolean
 end function
 
 ' ----------------------------------------------------------------
-' Returns whether the parent session scope is currently expired
-' @return (boolean) true if the parent session is in the expired state
+' Deletes the persisted last-known view snapshot for this instance
 ' ----------------------------------------------------------------
-function isSessionExpired() as boolean
-    if (m.top.parentScope <> invalid)
-        parentContext = m.top.parentScope.callfunc("getRumContext", invalid)
-        if (parentContext <> invalid)
-            return parentContext.sessionState = "expired"
-        end if
+sub clearLastViewSnapshot()
+    if (m.instanceId <> invalid and m.instanceId <> "")
+        path = lastViewEventFilePath(m.instanceId)
+        ddLogInfo("Session not tracked, clear last known view")
+        DeleteFile(path)
+    else
+        ddLogWarning("Invalid or empty instance id... ignoring for now")
     end if
-    return false
-end function
+end sub
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not

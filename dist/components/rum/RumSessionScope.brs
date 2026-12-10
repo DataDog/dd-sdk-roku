@@ -40,19 +40,29 @@ end function
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub handleEvent(event as object, writer as object)
+    timestampMs& = getTimestamp()
+    isFirstSession = (m.sessionId = invalid)
+    lastInteractionMs& = (function(m)
+            __bsConsequent = m.lastInteractionTimestampMs&
+            if __bsConsequent <> invalid then
+                return __bsConsequent
+            else
+                return 0
+            end if
+        end function)(m)
+    isExpired = (timestampMs& - lastInteractionMs&) >= m.top.inactivityThresholdMs
     if (event.eventType = "startView")
-        closeActiveViewBeforeStartView(event, writer)
+        closeActiveViewBeforeStartView(event, writer, isFirstSession, isExpired)
     end if
-    updateSession(event.eventType)
+    updateSession(event.eventType, timestampMs&, isFirstSession, isExpired)
+    forwardedEvent = event
     if (m.sessionState = "tracked")
         currentWriter = writer
     else if (event.eventType = "stopView" and m.wasTrackedBeforeExpiry)
         currentWriter = writer
+        forwardedEvent = withSuppressActiveAction(event)
     else
-        currentWriter = {
-            writer: "noOp"
-            writeEvent: ""
-        }
+        currentWriter = makeNoOpWriter(m.sessionState = "expired")
     end if
     ' Handle vital events at session scope (not delegated to view)
     if (event.eventType = "startFeatureOperation" or event.eventType = "stopFeatureOperation")
@@ -60,7 +70,7 @@ sub handleEvent(event as object, writer as object)
         return
     end if
     if (m.top.activeView <> invalid)
-        m.top.activeView.callfunc("handleEvent", event, currentWriter)
+        m.top.activeView.callfunc("handleEvent", forwardedEvent, currentWriter)
         if (not m.top.activeView.callfunc("isActive", invalid))
             m.top.activeView = invalid
             m.wasTrackedBeforeExpiry = false
@@ -87,43 +97,61 @@ end sub
 ' preserving the original session context and sampling decision for the final update.
 ' @param event (object) the startView event
 ' @param writer (object) the writer node (see WriterTask component)
+' @param isFirstSession (boolean) whether no session has been initialized yet
+' @param isExpired (boolean) whether the inactivity threshold has elapsed
 ' ----------------------------------------------------------------
-sub closeActiveViewBeforeStartView(event as object, writer as object)
+sub closeActiveViewBeforeStartView(event as object, writer as object, isFirstSession as boolean, isExpired as boolean)
     if (m.top.activeView = invalid)
         return
     end if
-    if (m.sessionId <> invalid)
-        timestampMs& = getTimestamp()
-        lastInteractionMs& = (function(m)
-                __bsConsequent = m.lastInteractionTimestampMs&
-                if __bsConsequent <> invalid then
-                    return __bsConsequent
-                else
-                    return 0
-                end if
-            end function)(m)
-        isExpired = (timestampMs& - lastInteractionMs&) >= m.top.inactivityThresholdMs
-        if (isExpired)
-            if (m.sessionState = "tracked")
-                m.wasTrackedBeforeExpiry = true
-            end if
-            m.sessionState = "expired"
+    if (not isFirstSession and isExpired)
+        if (m.sessionState = "tracked")
+            m.wasTrackedBeforeExpiry = true
         end if
+        m.sessionState = "expired"
     end if
-    if (m.sessionState = "tracked" or m.wasTrackedBeforeExpiry)
+    outgoingEvent = event
+    if (m.sessionState = "tracked")
         outgoingWriter = writer
+    else if (m.wasTrackedBeforeExpiry)
+        outgoingWriter = writer
+        outgoingEvent = withSuppressActiveAction(event)
     else
-        outgoingWriter = {
-            writer: "noOp"
-            writeEvent: ""
-        }
+        outgoingWriter = makeNoOpWriter(false)
     end if
-    m.top.activeView.callfunc("handleEvent", event, outgoingWriter)
+    m.top.activeView.callfunc("handleEvent", outgoingEvent, outgoingWriter)
     if (not m.top.activeView.callfunc("isActive", invalid))
         m.top.activeView = invalid
         m.wasTrackedBeforeExpiry = false
     end if
 end sub
+
+' ----------------------------------------------------------------
+' Builds a no-op writer placeholder for dropped events
+' @param preserveLastView (boolean) true to skip deleting the persisted last view on keepAlive
+' @return (object) the no-op writer associative array
+' ----------------------------------------------------------------
+function makeNoOpWriter(preserveLastView as boolean) as object
+    return {
+        writer: "noOp"
+        writeEvent: ""
+        preserveLastView: preserveLastView
+    }
+end function
+
+' ----------------------------------------------------------------
+' Returns a shallow copy of an event marked to suppress flushing an active action
+' @param event (object) the raw event associative array
+' @return (object) copied event with suppressActiveAction set to true
+' ----------------------------------------------------------------
+function withSuppressActiveAction(event as object) as object
+    copy = {}
+    for each key in event
+        copy[key] = event[key]
+    end for
+    copy.suppressActiveAction = true
+    return copy
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not
@@ -136,20 +164,14 @@ end function
 
 ' ----------------------------------------------------------------
 ' Updates the internal session info based on Datadog logic
+' @param eventType (dynamic) the raw event type
+' @param timestampMs& (longinteger) current event timestamp in milliseconds
+' @param isFirstSession (boolean) whether no session has been initialized yet
+' @param isExpired (boolean) whether the inactivity threshold has elapsed
 ' ----------------------------------------------------------------
-sub updateSession(eventType as dynamic)
+sub updateSession(eventType as dynamic, timestampMs& as longinteger, isFirstSession as boolean, isExpired as boolean)
     ddLogThread("RumSessionScope.updateSession()")
-    timestampMs& = getTimestamp()
-    isFirstSession = m.sessionId = invalid
     isInteraction = (eventType = "startView") or (eventType = "addAction") or (eventType = "resetSession") or (eventType = "userActivity")
-    lastInteractionMs& = (function(m)
-            __bsConsequent = m.lastInteractionTimestampMs&
-            if __bsConsequent <> invalid then
-                return __bsConsequent
-            else
-                return 0
-            end if
-        end function)(m)
     sessionStartMs& = (function(m)
             __bsConsequent = m.sessionStartMs
             if __bsConsequent <> invalid then
@@ -158,9 +180,7 @@ sub updateSession(eventType as dynamic)
                 return 0
             end if
         end function)(m)
-    timeSinceLastInteractionMs = timestampMs& - lastInteractionMs&
     timeSinceSessionStartMs = timestampMs& - sessionStartMs&
-    isExpired = timeSinceLastInteractionMs >= m.top.inactivityThresholdMs
     isTimedOut = timeSinceSessionStartMs >= m.top.maxDurationMs
     if (isInteraction)
         if (isFirstSession or isExpired or isTimedOut)
