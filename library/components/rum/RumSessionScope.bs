@@ -43,6 +43,10 @@ end function
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub handleEvent(event as object, writer as object)
+    if (event.eventType = RawEvent.startView)
+        closeActiveViewBeforeStartView(event, writer)
+    end if
+
     updateSession(event.eventType)
 
     if (m.sessionState = RumSessionState.tracked)
@@ -73,6 +77,42 @@ sub handleEvent(event as object, writer as object)
         m.top.activeView.viewUrl = event.viewUrl
         m.top.activeView.parentScope = m.top
         m.top.activeView.context = event.context ?? {}
+    end if
+end sub
+
+' ----------------------------------------------------------------
+' Closes the outgoing active view before startView renews or resamples the session,
+' preserving the original session context and sampling decision for the final update.
+' @param event (object) the startView event
+' @param writer (object) the writer node (see WriterTask component)
+' ----------------------------------------------------------------
+sub closeActiveViewBeforeStartView(event as object, writer as object)
+    if (m.top.activeView = invalid)
+        return
+    end if
+
+    if (m.sessionId <> invalid)
+        timestampMs& = getTimestamp()
+        lastInteractionMs& = m.lastInteractionTimestampMs& ?? 0
+        isExpired = (timestampMs& - lastInteractionMs&) >= m.top.inactivityThresholdMs
+        if (isExpired)
+            if (m.sessionState = RumSessionState.tracked)
+                m.wasTrackedBeforeExpiry = true
+            end if
+            m.sessionState = RumSessionState.expired
+        end if
+    end if
+
+    if (m.sessionState = RumSessionState.tracked or m.wasTrackedBeforeExpiry)
+        outgoingWriter = writer
+    else
+        outgoingWriter = { writer: "noOp", writeEvent: "" }
+    end if
+
+    m.top.activeView@.handleEvent(event, outgoingWriter)
+    if (not m.top.activeView@.isActive())
+        m.top.activeView = invalid
+        m.wasTrackedBeforeExpiry = false
     end if
 end sub
 

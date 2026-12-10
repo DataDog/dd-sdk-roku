@@ -66,16 +66,6 @@ end function
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub handleEvent(event as object, writer as object)
-    if (m.top.activeAction <> invalid)
-        ddLogVerbose("Delegate to child")
-        m.top.activeAction.callfunc("handleEvent", event, writer)
-        if (not m.top.activeAction.callfunc("isActive", invalid))
-            ddLogVerbose("No child anymore")
-            m.top.activeAction = invalid
-        else
-            ddLogVerbose("Child still active")
-        end if
-    end if
     context = (function(event)
             __bsConsequent = event.context
             if __bsConsequent <> invalid then
@@ -84,6 +74,27 @@ sub handleEvent(event as object, writer as object)
                 return {}
             end if
         end function)(event)
+    if (event.eventType = "stopView" and (m.top.viewUrl <> event.viewUrl or m.stopped))
+        stopView(event.viewName, event.viewUrl, context, writer)
+        return
+    end if
+    if (m.top.activeAction <> invalid)
+        ddLogVerbose("Delegate to child")
+        actionWriter = writer
+        if (not isNoOpWriter(writer) and (event.eventType = "stopView" or event.eventType = "startView") and isSessionExpired())
+            actionWriter = {
+                writer: "noOp"
+                writeEvent: ""
+            }
+        end if
+        m.top.activeAction.callfunc("handleEvent", event, actionWriter)
+        if (not m.top.activeAction.callfunc("isActive", invalid))
+            ddLogVerbose("No child anymore")
+            m.top.activeAction = invalid
+        else
+            ddLogVerbose("Child still active")
+        end if
+    end if
     if (event.eventType = "stopView")
         stopView(event.viewName, event.viewUrl, context, writer)
     else if (event.eventType = "startView")
@@ -95,11 +106,36 @@ sub handleEvent(event as object, writer as object)
     else if (event.eventType = "addAction")
         addAction(event.action, context, writer)
     else if (event.eventType = "keepAlive")
-        sendViewUpdate(context, writer)
+        if (not isNoOpWriter(writer))
+            sendViewUpdate(context, writer)
+        end if
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
     end if
 end sub
+
+' ----------------------------------------------------------------
+' Returns whether the given writer is the session scope's no-op writer
+' @param writer (object) the writer node or no-op placeholder
+' @return (boolean) true if writes to this writer are dropped
+' ----------------------------------------------------------------
+function isNoOpWriter(writer as object) as boolean
+    return type(writer) = "roAssociativeArray" and writer.writer = "noOp"
+end function
+
+' ----------------------------------------------------------------
+' Returns whether the parent session scope is currently expired
+' @return (boolean) true if the parent session is in the expired state
+' ----------------------------------------------------------------
+function isSessionExpired() as boolean
+    if (m.top.parentScope <> invalid)
+        parentContext = m.top.parentScope.callfunc("getRumContext", invalid)
+        if (parentContext <> invalid)
+            return parentContext.sessionState = "expired"
+        end if
+    end if
+    return false
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not
@@ -139,6 +175,9 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addError(exception as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (exception.type <> invalid)
         errorType = exception.type
     else if (exception.number <> invalid)
@@ -233,6 +272,9 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addResource(resource as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (isValidResource(resource))
         sendResource(resource, context, writer)
     else
@@ -247,6 +289,9 @@ end sub
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub addAction(action as object, context as object, writer as object)
+    if (isNoOpWriter(writer))
+        return
+    end if
     if (action.type = "custom")
         sendCustomAction(action.target, context, writer)
     else if (m.top.activeAction = invalid)

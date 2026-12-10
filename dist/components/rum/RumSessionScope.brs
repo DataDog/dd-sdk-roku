@@ -40,6 +40,9 @@ end function
 ' @param writer (object) the writer node (see WriterTask component)
 ' ----------------------------------------------------------------
 sub handleEvent(event as object, writer as object)
+    if (event.eventType = "startView")
+        closeActiveViewBeforeStartView(event, writer)
+    end if
     updateSession(event.eventType)
     if (m.sessionState = "tracked")
         currentWriter = writer
@@ -76,6 +79,49 @@ sub handleEvent(event as object, writer as object)
                     return {}
                 end if
             end function)(event)
+    end if
+end sub
+
+' ----------------------------------------------------------------
+' Closes the outgoing active view before startView renews or resamples the session,
+' preserving the original session context and sampling decision for the final update.
+' @param event (object) the startView event
+' @param writer (object) the writer node (see WriterTask component)
+' ----------------------------------------------------------------
+sub closeActiveViewBeforeStartView(event as object, writer as object)
+    if (m.top.activeView = invalid)
+        return
+    end if
+    if (m.sessionId <> invalid)
+        timestampMs& = getTimestamp()
+        lastInteractionMs& = (function(m)
+                __bsConsequent = m.lastInteractionTimestampMs&
+                if __bsConsequent <> invalid then
+                    return __bsConsequent
+                else
+                    return 0
+                end if
+            end function)(m)
+        isExpired = (timestampMs& - lastInteractionMs&) >= m.top.inactivityThresholdMs
+        if (isExpired)
+            if (m.sessionState = "tracked")
+                m.wasTrackedBeforeExpiry = true
+            end if
+            m.sessionState = "expired"
+        end if
+    end if
+    if (m.sessionState = "tracked" or m.wasTrackedBeforeExpiry)
+        outgoingWriter = writer
+    else
+        outgoingWriter = {
+            writer: "noOp"
+            writeEvent: ""
+        }
+    end if
+    m.top.activeView.callfunc("handleEvent", event, outgoingWriter)
+    if (not m.top.activeView.callfunc("isActive", invalid))
+        m.top.activeView = invalid
+        m.wasTrackedBeforeExpiry = false
     end if
 end sub
 
