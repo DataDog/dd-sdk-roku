@@ -23,6 +23,6 @@ sub onRumAgentSet()
     recordFieldUpdate("traceAgentAtRumAgentSet", m.top.getField("datadogTraceAgent"))
     rumAgent = m.top.datadogRumAgent
     if (rumAgent <> invalid)
-        recordFieldUpdate("rumAgentControlAtRumAgentSet", rumAgent.control)
+        recordFieldUpdate("rumAgentStateAtRumAgentSet", rumAgent.state)
     end if
 end sub

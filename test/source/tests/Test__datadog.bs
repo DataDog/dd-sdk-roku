@@ -636,9 +636,9 @@ function DatadogTest__WhenInitialize_ThenIgnoredExitEventsAndTraceAgentArePublis
     Assert.that(traceSnapshots[0]).isNotInvalid()
     Assert.that(traceSnapshots[0].traceSampleRate).isEqualTo(randomTraceRate)
 
-    controlSnapshots = fakeGlobal@.getFieldUpdates("rumAgentControlAtRumAgentSet")
-    Assert.that(controlSnapshots).hasSize(1)
-    Assert.that(controlSnapshots[0]).isNotEqualTo("RUN")
+    stateSnapshots = fakeGlobal@.getFieldUpdates("rumAgentStateAtRumAgentSet")
+    Assert.that(stateSnapshots).hasSize(1)
+    Assert.that(stateSnapshots[0]).isEqualTo("init")
     return ""
 end function
 
