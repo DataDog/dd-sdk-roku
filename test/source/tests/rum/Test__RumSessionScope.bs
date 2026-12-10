@@ -47,6 +47,7 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount", RumSessionScopeTest__WhenHandleStopViewAfterExpirationWithSubmittedAndPendingActions_ThenPreserveSubmittedCount, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
     this.addTest("WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession", RumSessionScopeTest__WhenMismatchedStopViewAfterExpirationFollowedByUserActivity_ThenDoNotEmitExpiredActionInRenewedSession, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
     this.addTest("WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction", RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPendingAction_ThenDiscardAction, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount", RumSessionScopeTest__WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
 
     ' Vital event payload structure tests
     this.addTest("WhenHandleStartVitalEvent_ThenWriteCorrectPayload", RumSessionScopeTest__WhenHandleStartVitalEvent_ThenWriteCorrectPayload, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
@@ -1801,6 +1802,38 @@ function RumSessionScopeTest__WhenUserActivityTriggersMaxDurationRolloverWithPen
     Assert.that(viewEvent).isNotInvalid()
     Assert.that(viewEvent.type).isEqualTo("view")
     Assert.that(viewEvent.session.id).isEqualTo(renewedContext.sessionId)
+    Assert.that(viewEvent.view.action.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumSessionScope with an active tracked view and two rapid tap actions
+'  When: the session expires and stopView closes the view while the first tap is pending
+'  Then: discards the single pending action and reports view.action.count = 0
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenRapidTapsFollowedByExpirationAndStopView_ThenReportZeroActionCount() as string
+    ' Given
+    initialSessionId = m.testedScope@.getRumContext().sessionId
+    firstTap = { mock: "event", eventType: "addAction", action: { type: "tap", target: "play" } }
+    secondTap = { mock: "event", eventType: "addAction", action: { type: "tap", target: "pause" } }
+    stopEvent = { mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }
+
+    m.testedScope@.handleEvent(firstTap, m.mockWriter)
+    m.testedScope@.handleEvent(secondTap, m.mockWriter)
+
+    ' When
+    sleep(150)
+    m.testedScope@.handleEvent(stopEvent, m.mockWriter)
+
+    ' Then
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    viewEvent = ParseJson(updates[0])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(initialSessionId)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
     Assert.that(viewEvent.view.action.count).isEqualTo(0)
     return ""
 end function

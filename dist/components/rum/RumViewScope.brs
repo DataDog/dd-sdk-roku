@@ -317,14 +317,15 @@ sub addAction(action as object, context as object, writer as object)
     end if
     if (action.type = "custom")
         sendCustomAction(action.target, context, writer)
+        m.actionCount++
     else if (m.top.activeAction = invalid)
         m.top.activeAction = CreateObject("roSGNode", "RumActionScope")
         m.top.activeAction.target = action.target
         m.top.activeAction.actionType = action.type
         m.top.activeAction.parentScope = m.top
         m.top.activeAction.context = context
+        m.actionCount++
     end if
-    m.actionCount++
 end sub
 
 ' ----------------------------------------------------------------
