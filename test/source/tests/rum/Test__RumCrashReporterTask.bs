@@ -27,6 +27,7 @@ function TestSuite__RumCrashReporterTask() as object
     this.addTest("WhenLastViewExistsAndFallbackProvided_ThenSurvivingFileWins", RumCrashReporterTaskTest__WhenLastViewExistsAndFallbackProvided_ThenSurvivingFileWins, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing", RumCrashReporterTaskTest__WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash", RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback", RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
 
     return this
 end function
@@ -857,5 +858,44 @@ function RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallba
     crashEvent = ParseJson(updates[0])
     Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
     Assert.that(currentLastViewFilePath).exists()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: empty and malformed _last_view files exist alongside a fallback view JSON
+'  When: exit reason is a crash
+'  Then: deletes the invalid files and reports the crash via fallbackLastViewEventJson
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback() as string
+    ' Given
+    emptyLastViewFilePath = datadogroku_lastViewEventFilePath("empty_" + IG_GetString(16))
+    corruptLastViewFilePath = datadogroku_lastViewEventFilePath("corrupt_" + IG_GetString(16))
+    WriteAsciiFile(emptyLastViewFilePath, "")
+    WriteAsciiFile(corruptLastViewFilePath, "{invalid-json")
+
+    fallbackSessionId = IG_GetString(36)
+    fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
+        applicationId: IG_GetString(16),
+        service: IG_GetString(16),
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
+    Assert.that(emptyLastViewFilePath).doesNotExist()
+    Assert.that(corruptLastViewFilePath).doesNotExist()
     return ""
 end function

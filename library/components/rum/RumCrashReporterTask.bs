@@ -50,25 +50,26 @@ sub sendCrashReport()
 
     folderPath = trackFolderPath("rum")
     filenames = ListDir(folderPath)
-    foundLastViewFile = false
+    reportedFromFile = false
     for each filename in filenames
         filePath = folderPath + "/" + filename
         ddLogVerbose("RumCrashReporterTask, checking file: " + filename)
         if (filePath = currentSessionlastViewEventFilePath)
             ddLogVerbose("Ignoring current session file: " + filename)
         else if (filename.Left(10) = "_last_view")
-            foundLastViewFile = true
             if (keep)
                 ddLogVerbose("Found last view file " + filePath)
-                sendCrashReportFromViewEventFile(filePath)
+                if (sendCrashReportFromViewEventFile(filePath))
+                    reportedFromFile = true
+                end if
             end if
             ddLogVerbose("Deleting file " + filePath)
             DeleteFile(filePath)
         end if
     end for
 
-    if (keep and not foundLastViewFile and fallbackLastViewEventJson <> "")
-        ddLogVerbose("No last view file found, using fallback last view event")
+    if (keep and not reportedFromFile and fallbackLastViewEventJson <> "")
+        ddLogVerbose("No valid last view file reported, using fallback last view event")
         sendCrashReportFromViewEventJson(fallbackLastViewEventJson)
     end if
 
@@ -78,21 +79,23 @@ end sub
 ' ----------------------------------------------------------------
 ' Sends a crash report linked to the view stored in the given path
 ' @param filepath (string) the path to the file holding the last known view event
+' @return (boolean) true if a valid last view event was reported, false otherwise
 ' ----------------------------------------------------------------
-sub sendCrashReportFromViewEventFile(filepath as string)
+function sendCrashReportFromViewEventFile(filepath as string) as boolean
     ddLogVerbose("Reading file " + filepath)
     lastViewEventJson = ReadAsciiFile(filepath)
-    sendCrashReportFromViewEventJson(lastViewEventJson)
-end sub
+    return sendCrashReportFromViewEventJson(lastViewEventJson)
+end function
 
 ' ----------------------------------------------------------------
 ' Sends a crash report linked to the serialized last view event JSON
 ' @param lastViewEventJson (string) serialized RUM view event JSON
+' @return (boolean) true if a valid last view event was reported, false otherwise
 ' ----------------------------------------------------------------
-sub sendCrashReportFromViewEventJson(lastViewEventJson as string)
+function sendCrashReportFromViewEventJson(lastViewEventJson as string) as boolean
     if (lastViewEventJson = "" or lastViewEventJson = invalid)
         ddLogWarning("A crash was detected but the last known view is empty, ignoring")
-        return
+        return false
     end if
 
     ddLogVerbose("Parsing last view event")
@@ -100,7 +103,7 @@ sub sendCrashReportFromViewEventJson(lastViewEventJson as string)
     if (lastViewEvent = invalid or lastViewEvent._dd = invalid or lastViewEvent.view = invalid or lastViewEvent.date = invalid)
         ddLogError("A crash was detected but the last view event is invalid")
         ddLogError(lastViewEventJson)
-        return
+        return false
     end if
 
     timeSpentNs& = (lastViewEvent.view.time_spent ?? 0) + millisToNanos(100) ' 100 ms after last known timestamp
@@ -154,4 +157,5 @@ sub sendCrashReportFromViewEventJson(lastViewEventJson as string)
     lastViewEvent.view.time_spent = timeSpentNs&
     ddLogInfo("RumCrashReporterTask, writing view update")
     m.writer.writeEvent = FormatJson(lastViewEvent)
-end sub
+    return true
+end function

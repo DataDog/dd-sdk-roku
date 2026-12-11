@@ -60,58 +60,70 @@ function TestSuite__RumAgent() as object
     this.addTest("WhenFailOperationWithInvalidReason_ThenDoNotDispatch", RumAgentTest__WhenFailOperationWithInvalidReason_ThenDoNotDispatch, RumAgentTest__SetUp, RumAgentTest__TearDown)
 
     ' Last session persistence tests
-    this.addTest("WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId", RumAgentTest__WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId, RumAgentTest__SetUp, RumAgentTest__TearDown)
-    this.addTest("WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId", RumAgentTest__WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId, RumAgentTest__SetUp, RumAgentTest__TearDown)
-    this.addTest("WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent", RumAgentTest__WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent, RumAgentTest__SetUp, RumAgentTest__TearDown)
-    this.addTest("WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask", RumAgentTest__WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask, RumAgentTest__SetUpWithRealRumScope, RumAgentTest__TearDown)
-    this.addTest("WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp", RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp, RumAgentTest__SetUp, RumAgentTest__TearDown)
+    this.addTest("WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId", RumAgentTest__WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId", RumAgentTest__WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent", RumAgentTest__WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask", RumAgentTest__WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask, RumAgentTest__SetUpWithRealRumScopeOs13, RumAgentTest__TearDown)
+    this.addTest("WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp", RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
     this.addTest("WhenOsVersionBelow13_ThenSkipsLastSessionPersistence", RumAgentTest__WhenOsVersionBelow13_ThenSkipsLastSessionPersistence, RumAgentTest__SetUpOs12, RumAgentTest__TearDown)
 
     return this
 end function
 
-sub RumAgentTest__SetUp()
+sub RumAgentTest__InitMockAgent(testSuite as object, osVersionMajor as string)
     ' Mocks
-    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
-    m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
-    m.testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
-    m.testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
+    testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+    testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+    testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
+    testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
 
     ' Fake data
-    m.testSuite.fakeDeviceModel = IG_GetString(16)
-    m.testSuite.fakeDeviceName = IG_GetString(16)
-    m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = "13"
-    m.testSuite.fakeEnv = IG_GetString(10)
-    m.testSuite.fakeSite = IG_GetString(3)
-    m.testSuite.fakeApplicationId = IG_GetString(32)
-    m.testSuite.fakeService = IG_GetString(32)
-    m.testSuite.fakeVersion = IG_GetString(32)
-    m.testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+    testSuite.fakeDeviceModel = IG_GetString(16)
+    testSuite.fakeDeviceName = IG_GetString(16)
+    testSuite.fakeOsVersion = IG_GetString(16)
+    testSuite.fakeOsVersionMajor = osVersionMajor
+    testSuite.fakeEnv = IG_GetString(10)
+    testSuite.fakeSite = IG_GetString(3)
+    testSuite.fakeApplicationId = IG_GetString(32)
+    testSuite.fakeService = IG_GetString(32)
+    testSuite.fakeVersion = IG_GetString(32)
+    testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
 
     ' The agent's setup takes the saved session id for its applicationId; start without one
-    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+    datadogroku_saveLastSessionId("", testSuite.fakeApplicationId)
 
     ' Tested Task
-    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
-    m.testSuite.testedNode.uploader = m.testSuite.mockUploader
-    m.testSuite.testedNode.writer = m.testSuite.mockWriter
-    m.testSuite.testedNode.rumScope = m.testSuite.mockRumScope
-    m.testSuite.testedNode.telemetryScope = m.testSuite.mockTelemetryScope
-    m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
-    m.testSuite.testedNode.site = m.testSuite.fakeSite
-    m.testSuite.testedNode.env = m.testSuite.fakeEnv
-    m.testSuite.testedNode.applicationId = m.testSuite.fakeApplicationId
-    m.testSuite.testedNode.service = m.testSuite.fakeService
-    m.testSuite.testedNode.version = m.testSuite.fakeVersion
-    m.testSuite.testedNode.deviceName = m.testSuite.fakeDeviceName
-    m.testSuite.testedNode.deviceModel = m.testSuite.fakeDeviceModel
-    m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
-    m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
-    m.testSuite.testedNode.control = "RUN"
+    testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
+    testSuite.testedNode.uploader = testSuite.mockUploader
+    testSuite.testedNode.writer = testSuite.mockWriter
+    testSuite.testedNode.rumScope = testSuite.mockRumScope
+    testSuite.testedNode.telemetryScope = testSuite.mockTelemetryScope
+    testSuite.testedNode.keepAliveDelayMs = testSuite.fakeKeepAliveDelayMs
+    testSuite.testedNode.site = testSuite.fakeSite
+    testSuite.testedNode.env = testSuite.fakeEnv
+    testSuite.testedNode.applicationId = testSuite.fakeApplicationId
+    testSuite.testedNode.service = testSuite.fakeService
+    testSuite.testedNode.version = testSuite.fakeVersion
+    testSuite.testedNode.deviceName = testSuite.fakeDeviceName
+    testSuite.testedNode.deviceModel = testSuite.fakeDeviceModel
+    testSuite.testedNode.osVersion = testSuite.fakeOsVersion
+    testSuite.testedNode.osVersionMajor = testSuite.fakeOsVersionMajor
+    testSuite.testedNode.control = "RUN"
     ' Allow the RumAgent task to process DI messages (uploader, writer, rumScope, etc.)
     ' so m.rumScope is set before tests call addAction/startView/etc.
     sleep(100)
+end sub
+
+sub RumAgentTest__SetUp()
+    RumAgentTest__InitMockAgent(m.testSuite, CreateObject("roDeviceInfo").GetOSVersion().major)
+end sub
+
+sub RumAgentTest__SetUpWithOs13()
+    RumAgentTest__InitMockAgent(m.testSuite, "13")
+end sub
+
+sub RumAgentTest__SetUpOs12()
+    RumAgentTest__InitMockAgent(m.testSuite, "12")
 end sub
 
 sub RumAgentTest__SetUpNoMock()
@@ -119,7 +131,7 @@ sub RumAgentTest__SetUpNoMock()
     m.testSuite.fakeDeviceModel = IG_GetString(16)
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = "13"
+    m.testSuite.fakeOsVersionMajor = CreateObject("roDeviceInfo").GetOSVersion().major
     m.testSuite.fakeSite = IG_GetOneOf(["us1", "us3", "us5", "eu1"])
     m.testSuite.fakeApplicationId = IG_GetString(32)
     m.testSuite.fakeService = IG_GetString(32)
@@ -148,48 +160,7 @@ sub RumAgentTest__SetUpNoMock()
     sleep(100)
 end sub
 
-sub RumAgentTest__SetUpOs12()
-    ' Mocks
-    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
-    m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
-    m.testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
-    m.testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
-
-    ' Fake data (Roku OS 12: below OS 13 threshold for GetLastExitInfo)
-    m.testSuite.fakeDeviceModel = IG_GetString(16)
-    m.testSuite.fakeDeviceName = IG_GetString(16)
-    m.testSuite.fakeOsVersion = "12.5.0"
-    m.testSuite.fakeOsVersionMajor = "12"
-    m.testSuite.fakeEnv = IG_GetString(10)
-    m.testSuite.fakeSite = IG_GetString(3)
-    m.testSuite.fakeApplicationId = IG_GetString(32)
-    m.testSuite.fakeService = IG_GetString(32)
-    m.testSuite.fakeVersion = IG_GetString(32)
-    m.testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
-
-    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
-
-    ' Tested Task
-    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
-    m.testSuite.testedNode.uploader = m.testSuite.mockUploader
-    m.testSuite.testedNode.writer = m.testSuite.mockWriter
-    m.testSuite.testedNode.rumScope = m.testSuite.mockRumScope
-    m.testSuite.testedNode.telemetryScope = m.testSuite.mockTelemetryScope
-    m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
-    m.testSuite.testedNode.site = m.testSuite.fakeSite
-    m.testSuite.testedNode.env = m.testSuite.fakeEnv
-    m.testSuite.testedNode.applicationId = m.testSuite.fakeApplicationId
-    m.testSuite.testedNode.service = m.testSuite.fakeService
-    m.testSuite.testedNode.version = m.testSuite.fakeVersion
-    m.testSuite.testedNode.deviceName = m.testSuite.fakeDeviceName
-    m.testSuite.testedNode.deviceModel = m.testSuite.fakeDeviceModel
-    m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
-    m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
-    m.testSuite.testedNode.control = "RUN"
-    sleep(100)
-end sub
-
-sub RumAgentTest__SetUpWithRealRumScope()
+sub RumAgentTest__SetUpWithRealRumScopeOs13()
     ' Mocks (leave rumScope unset so RumAgent creates the real RumApplicationScope)
     m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
     m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
