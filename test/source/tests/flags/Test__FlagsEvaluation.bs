@@ -201,7 +201,7 @@ function FlagsEvaluationTest__WhenConvertLargeIntegers_ThenKeepExactValues() as 
     ' 2^53 + 1 has no exact double
     Assert.that(datadogroku_flagsConvertValue(large&, "integer", "float").ok).isFalse()
     outOfInt& = 2147483648&
-    Assert.that(Type(datadogroku_flagsConvertValue(outOfInt&, "integer", "integer").value)).isEqualTo("LongInteger")
-    Assert.that(Type(datadogroku_flagsConvertValue(2147483647, "integer", "integer").value)).isEqualTo("Integer")
+    Assert.that(GetInterface(datadogroku_flagsConvertValue(outOfInt&, "integer", "integer").value, "ifLongInt")).isNotInvalid()
+    Assert.that(GetInterface(datadogroku_flagsConvertValue(2147483647, "integer", "integer").value, "ifInt")).isNotInvalid()
     return ""
 end function

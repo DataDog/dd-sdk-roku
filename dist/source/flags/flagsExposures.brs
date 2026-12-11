@@ -1,6 +1,7 @@
 ' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
 ' This product includes software developed at Datadog (https://www.datadoghq.com/).
 ' Copyright 2022-Today Datadog, Inc.
+'import "pkg:/source/flags/flagsConfiguration.bs"
 'import "pkg:/source/flags/flagsPrecompute.bs"
 '*****************************************************************
 '* Feature Flags: exposure deduplication and exposure events.
@@ -162,7 +163,7 @@ function flagsBuildExposureEvent(flagKey as string, assignment as object, contex
         event.serial_id = assignment.serialId
     end if
     features = flagsFeaturesForDestination(assignment.features, "EXPOSURE")
-    if (features.count() > 0)
+    if (flagsAaCount(features) > 0)
         event.features = features
     end if
     return event

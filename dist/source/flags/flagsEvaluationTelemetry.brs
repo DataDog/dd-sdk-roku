@@ -18,6 +18,7 @@ function flagsAggregatorCreate() as object
     return {
         aggregations: aggregations
         hashes: hashes
+        hashCount: 0
     }
 end function
 
@@ -37,7 +38,7 @@ function flagsAggregatorRecord(aggregator as object, flagKey as string, assignme
     attributes = invalid
     if (context <> invalid)
         targetingKey = flagsTelemetryTargetingKey(aggregator, context.targetingKey, observeFullEvaluationData)
-        if (observeFullEvaluationData and context.attributes.count() > 0)
+        if (observeFullEvaluationData and flagsAaCount(context.attributes) > 0)
             attributes = context.attributes
         end if
     end if
@@ -97,7 +98,7 @@ function flagsAggregatorRecord(aggregator as object, flagKey as string, assignme
             evaluation: attributes
         }
     end if
-    if (features.count() > 0)
+    if (flagsAaCount(features) > 0)
         row.features = features
     end if
     aggregator.aggregations[key] = row
@@ -136,10 +137,15 @@ function flagsTelemetryTargetingKey(aggregator as object, targetingKey as string
         return cached
     end if
     hashed = "sha256_" + flagsSha256Hex(targetingKey)
-    if (aggregator.hashes.count() >= 1000)
-        aggregator.hashes.Clear()
+    ' Targeting keys can be any string, so the cache is replaced instead of calling methods on it
+    if (aggregator.hashCount >= 1000)
+        hashes = {}
+        hashes.SetModeCaseSensitive()
+        aggregator.hashes = hashes
+        aggregator.hashCount = 0
     end if
     aggregator.hashes[targetingKey] = hashed
+    aggregator.hashCount = aggregator.hashCount + 1
     return hashed
 end function
 

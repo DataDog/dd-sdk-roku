@@ -281,7 +281,7 @@ function flagsParseFeatures(raw as dynamic) as object
                     end if
                 end for
             end if
-            if (GetInterface(key, "ifString") <> invalid and key <> "" and validValue and destinations.count() > 0 and not seen.DoesExist(key))
+            if (GetInterface(key, "ifString") <> invalid and key <> "" and validValue and destinations.count() > 0 and seen[key] = invalid)
                 seen[key] = true
                 features.push({ key: key, value: value, destinations: destinations })
             end if
@@ -338,7 +338,7 @@ end function
 ' ----------------------------------------------------------------
 function flagsSortedJson(value as dynamic) as string
     if (GetInterface(value, "ifAssociativeArray") <> invalid)
-        keys = value.Keys()
+        keys = flagsAaKeys(value)
         keys.Sort()
         parts = []
         for each key in keys

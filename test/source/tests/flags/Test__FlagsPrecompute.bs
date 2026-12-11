@@ -14,6 +14,7 @@ function TestSuite__FlagsPrecompute() as object
     this.addTest("WhenNormalizeContextWithUnusableToken_ThenDropToken", FlagsPrecomputeTest__WhenNormalizeContextWithUnusableToken_ThenDropToken)
     this.addTest("WhenNormalizeContextWithNestedAttribute_ThenDropAttribute", FlagsPrecomputeTest__WhenNormalizeContextWithNestedAttribute_ThenDropAttribute)
     this.addTest("WhenNormalizeInvalidContext_ThenReturnInvalid", FlagsPrecomputeTest__WhenNormalizeInvalidContext_ThenReturnInvalid)
+    this.addTest("WhenKeysAreMethodNames_ThenDoNotCrash", FlagsPrecomputeTest__WhenKeysAreMethodNames_ThenDoNotCrash)
     this.addTest("WhenBuildRequestBody_ThenMatchPrecomputeSchema", FlagsPrecomputeTest__WhenBuildRequestBody_ThenMatchPrecomputeSchema)
     this.addTest("WhenBuildRequestBodyWithSelection_ThenSendFlagSelection", FlagsPrecomputeTest__WhenBuildRequestBodyWithSelection_ThenSendFlagSelection)
     this.addTest("WhenBuildRequestHeaders_ThenSendTokenServiceAndApplicationId", FlagsPrecomputeTest__WhenBuildRequestHeaders_ThenSendTokenServiceAndApplicationId)
@@ -21,6 +22,7 @@ function TestSuite__FlagsPrecompute() as object
     this.addTest("WhenParseResponse_ThenReturnAssignments", FlagsPrecomputeTest__WhenParseResponse_ThenReturnAssignments)
     this.addTest("WhenParseResponseWithBadEntries_ThenSkipThemOneByOne", FlagsPrecomputeTest__WhenParseResponseWithBadEntries_ThenSkipThemOneByOne)
     this.addTest("WhenParseResponseWithFeatures_ThenKeepValidFeatures", FlagsPrecomputeTest__WhenParseResponseWithFeatures_ThenKeepValidFeatures)
+    this.addTest("WhenParseResponseWithDependentFields_ThenIgnoreThem", FlagsPrecomputeTest__WhenParseResponseWithDependentFields_ThenIgnoreThem)
     this.addTest("WhenParseInvalidResponse_ThenReturnInvalid", FlagsPrecomputeTest__WhenParseInvalidResponse_ThenReturnInvalid)
     this.addTest("WhenParseObfuscatedResponse_ThenReturnInvalid", FlagsPrecomputeTest__WhenParseObfuscatedResponse_ThenReturnInvalid)
     this.addTest("WhenParseResponseWithObserveFullEvaluationData_ThenKeepConsent", FlagsPrecomputeTest__WhenParseResponseWithObserveFullEvaluationData_ThenKeepConsent)
@@ -71,11 +73,11 @@ end function
 '  Then: only scalar attributes are kept
 '----------------------------------------------------------------
 function FlagsPrecomputeTest__WhenNormalizeContextWithNestedAttribute_ThenDropAttribute() as string
-    context = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { nested: { a: 1 }, list: [1], ok: true, count: 3, ratio: 0.5 } })
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { nested: { a: 1 }, list: [1], ok: true, visits: 3, ratio: 0.5 } })
 
     Assert.that(context.attributes).hasSize(3)
     Assert.that(context.attributes["ok"]).isTrue()
-    Assert.that(context.attributes["count"]).isEqualTo(3)
+    Assert.that(context.attributes["visits"]).isEqualTo(3)
     return ""
 end function
 
@@ -326,5 +328,59 @@ function FlagsPrecomputeTest__WhenSortedJson_ThenKeysAreSorted() as string
     right = { a: { c: "x", d: [true, invalid] }, b: 1 }
     Assert.that(datadogroku_flagsSortedJson(left)).isEqualTo(datadogroku_flagsSortedJson(right))
     Assert.that(datadogroku_flagsSortedJson(invalid)).isEqualTo("null")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: attributes, flags and features named like associative array methods
+'  When: normalizing, parsing, serializing and aggregating them
+'  Then: nothing crashes (a key such as "count" hides the count() method)
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenKeysAreMethodNames_ThenDoNotCrash() as string
+    ' Given
+    attributes = { count: 3, keys: "k", clear: true, DoesExist: 1, delete: "d", append: 2 }
+    body = "{""data"":{""attributes"":{""observeFullEvaluationData"":true,""flags"":{""count"":{""allocationKey"":""a"",""variationKey"":""v"",""variationType"":""boolean"",""variationValue"":true,""reason"":""SPLIT"",""doLog"":true,""features"":[{""key"":""count"",""value"":1,""destinations"":[""EXPOSURE"",""EVALUATION""]}]}}}}}"
+
+    ' When
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "count", attributes: attributes })
+    response = datadogroku_flagsParseResponse(body)
+    assignment = response.flags["count"]
+    json = datadogroku_flagsSortedJson(context.attributes)
+    exposure = datadogroku_flagsBuildExposureEvent("count", assignment, context, 1)
+    aggregator = datadogroku_flagsAggregatorCreate()
+    datadogroku_flagsAggregatorRecord(aggregator, "count", assignment, context, invalid, true, 1)
+    rows = datadogroku_flagsAggregatorDrain(aggregator)
+
+    ' Then
+    Assert.that(datadogroku_flagsAaCount(context.attributes)).isEqualTo(6)
+    Assert.that(json).hasSubstring("""count"":3")
+    Assert.that(exposure.features["count"]).isEqualTo(1)
+    Assert.that(rows).hasSize(1)
+    Assert.that(rows[0].context.evaluation["keys"]).isEqualTo("k")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a response with dependent-flag fields (flagEvaluationErrors, dependencyEvaluations)
+'  When: parsing and evaluating it
+'  Then: like the iOS and Android clients, the fields are ignored: the root flag
+'        evaluates normally and the failed flag is not found
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponseWithDependentFields_ThenIgnoreThem() as string
+    ' Given
+    body = "{""data"":{""attributes"":{""flags"":{""root-flag"":{""allocationKey"":""a"",""variationKey"":""root-variant"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true,""dependencyEvaluations"":[{""flagKey"":""leaf"",""isPresentInAssignment"":true}]}},""flagEvaluationErrors"":{""failed-flag"":{""reason"":""ERROR"",""errorCode"":""GENERAL""}}}}}"
+
+    ' When
+    response = datadogroku_flagsParseResponse(body)
+    snapshot = { flags: response.flags, context: { targetingKey: "u", attributes: {} }, requestDate: 0, cached: false, errorCode: invalid }
+    root = datadogroku_flagsEvaluate(snapshot, "root-flag", "boolean", false, 1, invalid, invalid)
+    failed = datadogroku_flagsEvaluate(snapshot, "failed-flag", "boolean", false, 1, invalid, invalid)
+
+    ' Then
+    Assert.that(response.flags).hasSize(1)
+    Assert.that(root.value).isTrue()
+    Assert.that(root.variant).isEqualTo("root-variant")
+    Assert.that(root.errorCode).isInvalid()
+    Assert.that(failed.errorCode).isEqualTo("FLAG_NOT_FOUND")
     return ""
 end function

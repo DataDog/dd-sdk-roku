@@ -2920,14 +2920,14 @@ function RumViewScopeTest__WhenHandleSameFeatureFlagEvaluationTwice_ThenWriteOne
     m.mockParentScope@.stubCall("getRumContext", {}, { applicationId: IG_GetString(32), sessionId: IG_GetString(32) })
 
     ' When
-    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "my-flag", value: "on" }, m.mockWriter)
-    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "my-flag", value: "on" }, m.mockWriter)
-    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "my-flag", value: "off" }, m.mockWriter)
+    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "count", value: "on" }, m.mockWriter)
+    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "count", value: "on" }, m.mockWriter)
+    m.testedScope@.handleEvent({ eventType: "addFeatureFlagEvaluation", name: "count", value: "off" }, m.mockWriter)
 
     ' Then
     updates = m.mockWriter@.getFieldUpdates("writeEvent")
     Assert.that(updates).hasSize(2)
-    Assert.that(ParseJson(updates[1]).feature_flags["my-flag"]).isEqualTo("off")
+    Assert.that(ParseJson(updates[1]).feature_flags["count"]).isEqualTo("off")
     return ""
 end function
 

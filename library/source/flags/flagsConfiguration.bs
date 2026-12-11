@@ -272,7 +272,7 @@ function flagsCanonicalizeList(values as dynamic) as dynamic
             unique[trimmed] = true
         end if
     end for
-    result = unique.Keys()
+    result = flagsAaKeys(unique)
     result.Sort()
     return result
 end function
@@ -370,8 +370,8 @@ end function
 ' @return (boolean) true if the value is an integer, longinteger, float or double
 ' ----------------------------------------------------------------
 function flagsIsNumber(value as dynamic) as boolean
-    valueType = Type(value)
-    return valueType = "roInt" or valueType = "Integer" or valueType = "roLongInteger" or valueType = "LongInteger" or valueType = "roFloat" or valueType = "Float" or valueType = "roDouble" or valueType = "Double"
+    ' Interfaces cover both boxed ("roInteger") and unboxed ("Integer") values
+    return flagsIsWholeNumberType(value) or GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid
 end function
 
 ' ----------------------------------------------------------------
@@ -379,8 +379,7 @@ end function
 ' @return (boolean) true if the value is an integer or a longinteger
 ' ----------------------------------------------------------------
 function flagsIsWholeNumberType(value as dynamic) as boolean
-    valueType = Type(value)
-    return valueType = "roInt" or valueType = "Integer" or valueType = "roLongInteger" or valueType = "LongInteger"
+    return GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifLongInt") <> invalid
 end function
 
 ' ----------------------------------------------------------------
@@ -394,4 +393,31 @@ function flagsIsFinite(value as double) as boolean
     end if
     difference# = value - value
     return difference# = 0
+end function
+
+' ----------------------------------------------------------------
+' Lists the keys of an associative array whose keys come from customers or from the server.
+' A key such as "keys" or "count" hides the method of the same name, so no method is called.
+' @param aa (object) an associative array
+' @return (object) the array of keys
+' ----------------------------------------------------------------
+function flagsAaKeys(aa as object) as object
+    keys = []
+    for each key in aa
+        keys.push(key)
+    end for
+    return keys
+end function
+
+' ----------------------------------------------------------------
+' Counts the keys of an associative array whose keys come from customers or from the server.
+' @param aa (object) an associative array
+' @return (integer) the number of keys
+' ----------------------------------------------------------------
+function flagsAaCount(aa as object) as integer
+    count = 0
+    for each key in aa
+        count = count + 1
+    end for
+    return count
 end function

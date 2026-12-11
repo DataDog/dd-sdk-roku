@@ -178,7 +178,10 @@ end sub
 ' ----------------------------------------------------------------
 sub flagsProviderOnRumView(provider as object, viewId as dynamic)
     if (viewId <> provider.rumViewId)
+        ' Flag keys can be any string, so the map is replaced instead of calling methods on it
+        rumReported = {}
+        rumReported.SetModeCaseSensitive()
         provider.rumViewId = viewId
-        provider.rumReported.Clear()
+        provider.rumReported = rumReported
     end if
 end sub

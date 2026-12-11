@@ -24,8 +24,10 @@ sub init()
     m.actionCount = 0
     m.errorCount = 0
     m.resourceCount = 0
+    ' Flag keys can be any string (even "count"), so no method is called on this map after init
     m.featureFlags = {}
     m.featureFlags.SetModeCaseSensitive()
+    m.hasFeatureFlags = false
     datadogRumContext = (function(m)
             __bsConsequent = m.global.datadogRumContext
             if __bsConsequent <> invalid then
@@ -146,7 +148,7 @@ sub addFeatureFlagEvaluation(name as dynamic, value as dynamic, context as objec
     if (m.stopped or GetInterface(name, "ifString") = invalid or name = "")
         return
     end if
-    if (m.featureFlags.DoesExist(name) and FormatJson([
+    if (m.featureFlags[name] <> invalid and FormatJson([
         m.featureFlags[name]
     ]) = FormatJson([
         value
@@ -154,6 +156,7 @@ sub addFeatureFlagEvaluation(name as dynamic, value as dynamic, context as objec
         return
     end if
     m.featureFlags[name] = value
+    m.hasFeatureFlags = true
     sendViewUpdate(context, writer)
 end sub
 
@@ -603,7 +606,7 @@ sub sendViewUpdate(context as object, writer as object)
             }
         }
     }
-    if (m.featureFlags.count() > 0)
+    if (m.hasFeatureFlags)
         viewEvent.feature_flags = m.featureFlags
     end if
     ddLogInfo("Tracking view update for view " + m.top.viewName + " (" + m.viewId + ")")
