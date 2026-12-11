@@ -312,7 +312,19 @@ sub sendCrash(lastExitOrTerminationReason as string)
     consoleLog = ""
     fallbackLastViewEventJson = ""
     if (m.supportsLastExitInfo)
-        lastExitInfo = createObject("roAppManager").GetLastExitInfo()
+        lastExitInfo = invalid
+        try
+            lastExitInfo = createObject("roAppManager").GetLastExitInfo()
+        catch error
+            ddLogWarning("RumAgent: GetLastExitInfo failed: " + ((function(error)
+                    __bsConsequent = error.message
+                    if __bsConsequent <> invalid then
+                        return __bsConsequent
+                    else
+                        return ""
+                    end if
+                end function)(error)))
+        end try
         if (lastExitInfo <> invalid)
             exitReason = lastExitInfo.exit_code
             consoleLog = lastExitInfo.console_log
