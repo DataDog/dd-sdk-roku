@@ -23,6 +23,12 @@ function TestSuite__RumCrashReporterTask() as object
     this.addTest("WhenExitreasonIsEmpty_ThenDoNothing", RumCrashReporterTaskTest__WhenExitreasonIsEmpty_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenLastViewIsMissing_ThenDoNothing", RumCrashReporterTaskTest__WhenLastViewIsMissing_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenLastViewIsInvalid_ThenDoNothing", RumCrashReporterTaskTest__WhenLastViewIsInvalid_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewIsMissingAndFallbackProvided_ThenWriteErrorAndViewEvents", RumCrashReporterTaskTest__WhenLastViewIsMissingAndFallbackProvided_ThenWriteErrorAndViewEvents, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewExistsAndFallbackProvided_ThenSurvivingFileWins", RumCrashReporterTaskTest__WhenLastViewExistsAndFallbackProvided_ThenSurvivingFileWins, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing", RumCrashReporterTaskTest__WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash", RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback", RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash", RumCrashReporterTaskTest__WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
 
     return this
 end function
@@ -56,16 +62,18 @@ sub RumCrashReporterTaskTest__SetUp()
     }
 
     ' Global configuration
+    defaultIgnoredExitEvents = [
+        "EXIT_UNKNOWN",
+        "EXIT_POWER_MODE",
+        "EXIT_IDLE_AUTO_EXIT",
+        "EXIT_DIAL_DELETE",
+        "EXIT_USER_KILL",
+        "EXIT_USER_NAV"
+    ]
     m.testSuite.global.addFields({
-        datadogIgnoredExitEvents: [
-            "EXIT_UNKNOWN",
-            "EXIT_POWER_MODE",
-            "EXIT_IDLE_AUTO_EXIT",
-            "EXIT_DIAL_DELETE",
-            "EXIT_USER_KILL",
-            "EXIT_USER_NAV"
-        ]
+        datadogIgnoredExitEvents: defaultIgnoredExitEvents
     })
+    m.testSuite.global.setField("datadogIgnoredExitEvents", defaultIgnoredExitEvents)
 
     ' Tested Task
     m.testSuite.testedTask = CreateObject("roSGNode", "datadogroku_RumCrashReporterTask")
@@ -666,6 +674,305 @@ function RumCrashReporterTaskTest__WhenLastViewIsInvalid_ThenDoNothing() as stri
     ' Then
     updates = m.mockWriter@.getFieldUpdates("writeEvent")
     Assert.that(updates).hasSize(0)
+    Assert.that(lastViewFilePath).doesNotExist()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumCrashReporterTask with no _last_view file and a fallback view JSON
+'  When: exit reason is a crash
+'  Then: writes crash error and view update events using the fallback view
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewIsMissingAndFallbackProvided_ThenWriteErrorAndViewEvents() as string
+    ' Given
+    fakeSessionId = IG_GetString(36)
+    fakeAppId = IG_GetString(16)
+    fakeService = IG_GetString(16)
+    fallbackView = datadogroku_fallbackLastViewEvent(fakeSessionId, "2026-10-20T18:30:05Z", {
+        applicationId: fakeAppId,
+        service: fakeService,
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major,
+        usr: m.fakeGlobalUserInfo
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    viewEvent = ParseJson(updates[1])
+    Assert.that(crashEvent.type).isEqualTo("error")
+    Assert.that(crashEvent.error.is_crash).isTrue()
+    Assert.that(crashEvent.error.type).isEqualTo("EXIT_OUT_OF_MEMORY")
+    Assert.that(crashEvent.session.id).isEqualTo(fakeSessionId)
+    Assert.that(crashEvent.application.id).isEqualTo(fakeAppId)
+    Assert.that(crashEvent.view.name).isEqualTo("ApplicationLaunch")
+    Assert.that(crashEvent.date).isEqualTo(1792521005000&, "crash lands on the exit timestamp")
+    Assert.that(crashEvent.version).isEqualTo("1.0.0")
+    Assert.that(viewEvent.type).isEqualTo("view")
+    Assert.that(viewEvent.session.id).isEqualTo(fakeSessionId)
+    Assert.that(viewEvent._dd.document_version).isEqualTo(2)
+    Assert.that(viewEvent.view.crash.count).isEqualTo(1)
+    Assert.that(viewEvent.view.error.count).isEqualTo(1)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumCrashReporterTask with both a surviving _last_view file and a fallback view JSON
+'  When: exit reason is a crash
+'  Then: the surviving _last_view file wins and the fallback is not emitted
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewExistsAndFallbackProvided_ThenSurvivingFileWins() as string
+    ' Given
+    survivingSessionId = IG_GetString(36)
+    fallbackSessionId = IG_GetString(36)
+    fakePreviousViewEvent = {
+        _dd: {
+            document_version: 3
+        },
+        application: {
+            id: IG_GetString(16)
+        },
+        context: {},
+        date: 1792521000000&,
+        device: m.fakeDevice,
+        os: m.fakeOs,
+        service: IG_GetString(16),
+        session: {
+            has_replay: false,
+            id: survivingSessionId,
+            type: "user"
+        },
+        source: "roku",
+        type: "view",
+        usr: m.fakeGlobalUserInfo,
+        version: "1.0.0",
+        view: {
+            id: IG_GetString(16),
+            url: "HomeScreen",
+            name: "HomeScreen",
+            time_spent: 500000000&,
+            action: { count: 0 },
+            error: { count: 0 },
+            resource: { count: 0 }
+        }
+    }
+    previousInstanceId = IG_GetString(32)
+    lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+    WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+
+    fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
+        applicationId: IG_GetString(16),
+        service: IG_GetString(16),
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major,
+        usr: m.fakeGlobalUserInfo
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    Assert.that(crashEvent.session.id).isEqualTo(survivingSessionId, "surviving _last_view file takes precedence over fallback")
+    Assert.that(crashEvent.view.name).isEqualTo("HomeScreen")
+    Assert.that(lastViewFilePath).doesNotExist()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumCrashReporterTask with an ignored exit reason and a fallback view JSON
+'  When: the task runs
+'  Then: does not write any crash report
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing() as string
+    ' Given
+    fallbackView = datadogroku_fallbackLastViewEvent(IG_GetString(36), "2026-10-20T18:30:05Z", {
+        applicationId: IG_GetString(16),
+        service: IG_GetString(16),
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major,
+        usr: m.fakeGlobalUserInfo
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_USER_NAV"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(100)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: only the current launch's _last_view file exists alongside a fallback view JSON
+'  When: exit reason is a crash
+'  Then: keeps the current session's _last_view file and reports the crash via fallback
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash() as string
+    ' Given
+    currentLastViewFilePath = datadogroku_lastViewEventFilePath(m.fakeInstanceId)
+    WriteAsciiFile(currentLastViewFilePath, FormatJson({ type: "view" }))
+
+    fallbackSessionId = IG_GetString(36)
+    fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
+        applicationId: IG_GetString(16),
+        service: IG_GetString(16),
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major,
+        usr: m.fakeGlobalUserInfo
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
+    Assert.that(currentLastViewFilePath).exists()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: empty, corrupt, non-numeric date, and missing-ID _last_view files exist alongside a fallback view JSON
+'  When: exit reason is a crash
+'  Then: deletes all invalid files and reports the crash via fallbackLastViewEventJson
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback() as string
+    ' Given
+    emptyLastViewFilePath = datadogroku_lastViewEventFilePath("empty_" + IG_GetString(16))
+    corruptLastViewFilePath = datadogroku_lastViewEventFilePath("corrupt_" + IG_GetString(16))
+    invalidDateLastViewFilePath = datadogroku_lastViewEventFilePath("date_" + IG_GetString(16))
+    missingIdsLastViewFilePath = datadogroku_lastViewEventFilePath("ids_" + IG_GetString(16))
+    WriteAsciiFile(emptyLastViewFilePath, "")
+    WriteAsciiFile(corruptLastViewFilePath, "{invalid-json")
+    WriteAsciiFile(invalidDateLastViewFilePath, FormatJson({
+        _dd: { document_version: 1 },
+        application: { id: IG_GetString(16) },
+        session: { id: IG_GetString(16) },
+        view: { id: IG_GetString(16), url: "Home", name: "Home", time_spent: 0 },
+        date: []
+    }))
+    WriteAsciiFile(missingIdsLastViewFilePath, FormatJson({
+        _dd: {},
+        application: {},
+        session: {},
+        view: {},
+        date: 1792521005000&
+    }))
+
+    fallbackSessionId = IG_GetString(36)
+    fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
+        applicationId: IG_GetString(16),
+        service: IG_GetString(16),
+        version: "1.0.0",
+        deviceName: m.fakeDevice.name,
+        deviceModel: m.fakeDevice.model,
+        osVersion: m.fakeOs.version,
+        osVersionMajor: m.fakeOs.version_major
+    })
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+    m.testedTask.fallbackLastViewEventJson = FormatJson(fallbackView)
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
+    Assert.that(emptyLastViewFilePath).doesNotExist()
+    Assert.that(corruptLastViewFilePath).doesNotExist()
+    Assert.that(invalidDateLastViewFilePath).doesNotExist()
+    Assert.that(missingIdsLastViewFilePath).doesNotExist()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a valid cached _last_view file with non-numeric document_version and view.error.count
+'  When: exit reason is a crash
+'  Then: reports the crash and view update cleanly with counters defaulted to 1
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash() as string
+    ' Given
+    fakeSessionId = IG_GetString(16)
+    fakePreviousViewEvent = {
+        _dd: {
+            document_version: "bad"
+        },
+        application: {
+            id: IG_GetString(16)
+        },
+        context: {},
+        date: 1792521005000&,
+        device: m.fakeDevice,
+        os: m.fakeOs,
+        service: IG_GetString(16),
+        session: {
+            has_replay: false,
+            id: fakeSessionId,
+            type: "user"
+        },
+        source: "roku",
+        type: "view",
+        view: {
+            id: IG_GetString(16),
+            url: "Home",
+            name: "Home",
+            time_spent: 0,
+            error: { count: "bad" }
+        }
+    }
+    lastViewFilePath = datadogroku_lastViewEventFilePath("counters_" + IG_GetString(16))
+    WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    viewEvent = ParseJson(updates[1])
+    Assert.that(crashEvent.session.id).isEqualTo(fakeSessionId)
+    Assert.that(viewEvent._dd.document_version).isEqualTo(1)
+    Assert.that(viewEvent.view.error.count).isEqualTo(1)
+    Assert.that(viewEvent.view.crash.count).isEqualTo(1)
     Assert.that(lastViewFilePath).doesNotExist()
     return ""
 end function

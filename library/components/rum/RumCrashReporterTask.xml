@@ -17,6 +17,7 @@ Copyright 2022-Today Datadog, Inc.
         <field id="lastExitConsoleLog" type="string" />
         <field id="instanceId" type="string" />
         <field id="writer" type="node" />
+        <field id="fallbackLastViewEventJson" type="string" />
     </interface>
 
 </component>

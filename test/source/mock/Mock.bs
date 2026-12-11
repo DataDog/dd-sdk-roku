@@ -24,6 +24,7 @@ function Mock() as object
     instance.assertFunctionCalled = Mock__assertFunctionCalled
     instance.assertNoInteractions = Mock__assertNoInteractions
     instance.getFieldUpdates = Mock__getFieldUpdates
+    instance.hasStub = Mock__hasStub
     instance.getStubReturnValue = Mock__getStubReturnValue
     instance.captureFunctionCalls = Mock__captureFunctionCalls
 
@@ -185,6 +186,20 @@ function Mock__getFieldUpdates(fieldName as string) as object
         end if
     end for
     return result
+end function
+
+' ----------------------------------------------------------------
+' Returns true if at least one stub is registered for the given function name
+' @param functionName (string) the name of the function to check
+' @return (boolean) true if a stub exists for functionName, false otherwise
+' ----------------------------------------------------------------
+function Mock__hasStub(functionName as string) as boolean
+    for each stub in m.stubs
+        if (stub.functionName = functionName)
+            return true
+        end if
+    end for
+    return false
 end function
 
 ' ----------------------------------------------------------------

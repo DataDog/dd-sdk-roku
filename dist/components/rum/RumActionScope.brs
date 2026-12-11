@@ -49,8 +49,9 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) always invalid
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
     timestamp& = getTimestamp()
     threshold& = m.lastEventTimestamp& + 100
     parentStopping = false
@@ -58,7 +59,7 @@ sub handleEvent(event as object, writer as object)
         if (timestamp& <= (threshold&))
             m.errorCount++
             m.lastEventTimestamp& = timestamp&
-            return
+            return invalid
         end if
     else if (event.eventType = "addResource")
         if (isValidResource(event.resource))
@@ -71,12 +72,12 @@ sub handleEvent(event as object, writer as object)
             if (resourceStartTimestamp& <= (threshold&))
                 m.resourceCount++
                 m.lastEventTimestamp& = timestamp&
-                return
+                return invalid
             end if
         else if (timestamp& <= (threshold&))
             m.errorCount++
             m.lastEventTimestamp& = timestamp&
-            return
+            return invalid
         end if
     else if (event.eventType = "startView" or event.eventType = "stopView")
         parentStopping = true
@@ -89,7 +90,8 @@ sub handleEvent(event as object, writer as object)
         datadogRumContext.actionId = invalid
         m.global.setField("datadogRumContext", datadogRumContext)
     end if
-end sub
+    return invalid
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not
