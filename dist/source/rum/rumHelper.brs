@@ -266,6 +266,7 @@ function fallbackLastViewEvent(sessionId as string, exitTimestamp as string, fie
         return invalid
     end if
     exitDate = CreateObject("roDateTime")
+    exitDate.FromSeconds(0)
     exitDate.FromISO8601String(exitTimestamp)
     if (exitDate.AsSeconds() <= 0)
         return invalid
