@@ -62,16 +62,18 @@ sub RumCrashReporterTaskTest__SetUp()
     }
 
     ' Global configuration
+    defaultIgnoredExitEvents = [
+        "EXIT_UNKNOWN",
+        "EXIT_POWER_MODE",
+        "EXIT_IDLE_AUTO_EXIT",
+        "EXIT_DIAL_DELETE",
+        "EXIT_USER_KILL",
+        "EXIT_USER_NAV"
+    ]
     m.testSuite.global.addFields({
-        datadogIgnoredExitEvents: [
-            "EXIT_UNKNOWN",
-            "EXIT_POWER_MODE",
-            "EXIT_IDLE_AUTO_EXIT",
-            "EXIT_DIAL_DELETE",
-            "EXIT_USER_KILL",
-            "EXIT_USER_NAV"
-        ]
+        datadogIgnoredExitEvents: defaultIgnoredExitEvents
     })
+    m.testSuite.global.setField("datadogIgnoredExitEvents", defaultIgnoredExitEvents)
 
     ' Tested Task
     m.testSuite.testedTask = CreateObject("roSGNode", "datadogroku_RumCrashReporterTask")
