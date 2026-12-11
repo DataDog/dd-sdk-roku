@@ -1,0 +1,207 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsEvaluation() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsEvaluation"
+
+    this.addTest("WhenEvaluateWithoutSnapshot_ThenProviderNotReady", FlagsEvaluationTest__WhenEvaluateWithoutSnapshot_ThenProviderNotReady)
+    this.addTest("WhenEvaluateWithErrorSnapshot_ThenReturnSnapshotError", FlagsEvaluationTest__WhenEvaluateWithErrorSnapshot_ThenReturnSnapshotError)
+    this.addTest("WhenEvaluateMissingFlag_ThenFlagNotFound", FlagsEvaluationTest__WhenEvaluateMissingFlag_ThenFlagNotFound)
+    this.addTest("WhenEvaluateUnsupportedFlag_ThenParseError", FlagsEvaluationTest__WhenEvaluateUnsupportedFlag_ThenParseError)
+    this.addTest("WhenEvaluateWithWrongType_ThenTypeMismatch", FlagsEvaluationTest__WhenEvaluateWithWrongType_ThenTypeMismatch)
+    this.addTest("WhenEvaluateEachType_ThenReturnValueVariantAndReason", FlagsEvaluationTest__WhenEvaluateEachType_ThenReturnValueVariantAndReason)
+    this.addTest("WhenEvaluateCachedSnapshot_ThenReasonIsCached", FlagsEvaluationTest__WhenEvaluateCachedSnapshot_ThenReasonIsCached)
+    this.addTest("WhenEvaluateAfterStaleAfter_ThenReasonIsStale", FlagsEvaluationTest__WhenEvaluateAfterStaleAfter_ThenReasonIsStale)
+    this.addTest("WhenEvaluateAfterExpireAfter_ThenGeneralError", FlagsEvaluationTest__WhenEvaluateAfterExpireAfter_ThenGeneralError)
+    this.addTest("WhenEvaluate_ThenReturnFlagMetadata", FlagsEvaluationTest__WhenEvaluate_ThenReturnFlagMetadata)
+    this.addTest("WhenConvertWholeNumbers_ThenIntegerAndDoubleSucceed", FlagsEvaluationTest__WhenConvertWholeNumbers_ThenIntegerAndDoubleSucceed)
+    this.addTest("WhenConvertFractionalNumber_ThenOnlyDoubleSucceeds", FlagsEvaluationTest__WhenConvertFractionalNumber_ThenOnlyDoubleSucceeds)
+    this.addTest("WhenConvertLargeIntegers_ThenKeepExactValues", FlagsEvaluationTest__WhenConvertLargeIntegers_ThenKeepExactValues)
+
+    return this
+end function
+
+'----------------------------------------------------------------
+' @param flags (object) the assignments, keyed by flag key
+' @param cached (boolean) whether the snapshot was restored from the cache
+' @return (object) a snapshot of assignments requested at time 1000
+'----------------------------------------------------------------
+function FlagsEvaluationTest__snapshot(flags as object, cached = false as boolean) as object
+    return {
+        flags: flags,
+        context: { targetingKey: "user-1", attributes: {} },
+        requestDate: 1000,
+        cached: cached,
+        errorCode: invalid,
+        observeFullEvaluationData: false
+    }
+end function
+
+'----------------------------------------------------------------
+' @param variationType (string) the variation type
+' @param value (dynamic) the variation value
+' @return (object) a parsed assignment
+'----------------------------------------------------------------
+function FlagsEvaluationTest__assignment(variationType as string, value as dynamic) as object
+    return datadogroku_flagsParseAssignment({
+        allocationKey: "alloc-1",
+        variationKey: "variant-1",
+        variationType: variationType,
+        variationValue: value,
+        reason: "TARGETING_MATCH",
+        doLog: true
+    })
+end function
+
+function FlagsEvaluationTest__WhenEvaluateWithoutSnapshot_ThenProviderNotReady() as string
+    details = datadogroku_flagsEvaluate(invalid, "my-flag", "boolean", true, 2000, invalid, invalid)
+    Assert.that(details.value).isTrue()
+    Assert.that(details.reason).isEqualTo("ERROR")
+    Assert.that(details.errorCode).isEqualTo("PROVIDER_NOT_READY")
+    Assert.that(details.variant).isInvalid()
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateWithErrorSnapshot_ThenReturnSnapshotError() as string
+    snapshot = { flags: {}, context: invalid, requestDate: 0, cached: false, errorCode: "INVALID_CONTEXT" }
+    details = datadogroku_flagsEvaluate(snapshot, "my-flag", "string", "default", 2000, invalid, invalid)
+    Assert.that(details.value).isEqualTo("default")
+    Assert.that(details.errorCode).isEqualTo("INVALID_CONTEXT")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateMissingFlag_ThenFlagNotFound() as string
+    snapshot = FlagsEvaluationTest__snapshot({})
+    details = datadogroku_flagsEvaluate(snapshot, "my-flag", "integer", 7, 2000, invalid, invalid)
+    Assert.that(details.value).isEqualTo(7)
+    Assert.that(details.reason).isEqualTo("ERROR")
+    Assert.that(details.errorCode).isEqualTo("FLAG_NOT_FOUND")
+    Assert.that(details.errorMessage).isNotEmpty()
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateUnsupportedFlag_ThenParseError() as string
+    snapshot = FlagsEvaluationTest__snapshot({ "my-flag": FlagsEvaluationTest__assignment("date", "2026") })
+    details = datadogroku_flagsEvaluate(snapshot, "my-flag", "string", "default", 2000, invalid, invalid)
+    Assert.that(details.value).isEqualTo("default")
+    Assert.that(details.errorCode).isEqualTo("PARSE_ERROR")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateWithWrongType_ThenTypeMismatch() as string
+    snapshot = FlagsEvaluationTest__snapshot({
+        "bool-flag": FlagsEvaluationTest__assignment("boolean", true),
+        "string-flag": FlagsEvaluationTest__assignment("string", "1"),
+        "object-flag": FlagsEvaluationTest__assignment("object", { a: 1 })
+    })
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "bool-flag", "string", "x", 2000, invalid, invalid).errorCode).isEqualTo("TYPE_MISMATCH")
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "string-flag", "integer", 0, 2000, invalid, invalid).errorCode).isEqualTo("TYPE_MISMATCH")
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "object-flag", "boolean", false, 2000, invalid, invalid).errorCode).isEqualTo("TYPE_MISMATCH")
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "bool-flag", "object", {}, 2000, invalid, invalid).errorCode).isEqualTo("TYPE_MISMATCH")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateEachType_ThenReturnValueVariantAndReason() as string
+    snapshot = FlagsEvaluationTest__snapshot({
+        "bool-flag": FlagsEvaluationTest__assignment("boolean", true),
+        "string-flag": FlagsEvaluationTest__assignment("string", "hello"),
+        "int-flag": FlagsEvaluationTest__assignment("integer", 42),
+        "float-flag": FlagsEvaluationTest__assignment("float", 0.5),
+        "object-flag": FlagsEvaluationTest__assignment("object", { color: "blue" })
+    })
+
+    boolDetails = datadogroku_flagsEvaluate(snapshot, "bool-flag", "boolean", false, 2000, invalid, invalid)
+    Assert.that(boolDetails.value).isTrue()
+    Assert.that(boolDetails.variant).isEqualTo("variant-1")
+    Assert.that(boolDetails.reason).isEqualTo("TARGETING_MATCH")
+    Assert.that(boolDetails.errorCode).isInvalid()
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "string-flag", "string", "", 2000, invalid, invalid).value).isEqualTo("hello")
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "int-flag", "integer", 0, 2000, invalid, invalid).value).isEqualTo(42)
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "float-flag", "float", 0, 2000, invalid, invalid).value).isCloseTo(0.5)
+    Assert.that(datadogroku_flagsEvaluate(snapshot, "object-flag", "object", {}, 2000, invalid, invalid).value.color).isEqualTo("blue")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateCachedSnapshot_ThenReasonIsCached() as string
+    snapshot = FlagsEvaluationTest__snapshot({ "bool-flag": FlagsEvaluationTest__assignment("boolean", true) }, true)
+    details = datadogroku_flagsEvaluate(snapshot, "bool-flag", "boolean", false, 2000, invalid, invalid)
+    Assert.that(details.value).isTrue()
+    Assert.that(details.reason).isEqualTo("CACHED")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateAfterStaleAfter_ThenReasonIsStale() as string
+    snapshot = FlagsEvaluationTest__snapshot({ "bool-flag": FlagsEvaluationTest__assignment("boolean", true) })
+    fresh = datadogroku_flagsEvaluate(snapshot, "bool-flag", "boolean", false, 1500, 1000, invalid)
+    stale = datadogroku_flagsEvaluate(snapshot, "bool-flag", "boolean", false, 2000, 1000, invalid)
+    Assert.that(fresh.reason).isEqualTo("TARGETING_MATCH")
+    Assert.that(stale.value).isTrue()
+    Assert.that(stale.reason).isEqualTo("STALE")
+    Assert.that(stale.errorCode).isInvalid()
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluateAfterExpireAfter_ThenGeneralError() as string
+    snapshot = FlagsEvaluationTest__snapshot({ "bool-flag": FlagsEvaluationTest__assignment("boolean", true) })
+    details = datadogroku_flagsEvaluate(snapshot, "bool-flag", "boolean", false, 5000, 1000, 4000)
+    Assert.that(details.value).isFalse()
+    Assert.that(details.reason).isEqualTo("ERROR")
+    Assert.that(details.errorCode).isEqualTo("GENERAL")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenEvaluate_ThenReturnFlagMetadata() as string
+    raw = {
+        allocationKey: "alloc-1",
+        variationKey: "on",
+        variationType: "boolean",
+        variationValue: true,
+        reason: "SPLIT",
+        doLog: true,
+        serialId: 12,
+        features: [{ key: "tier", value: "gold", destinations: ["HOOK", "EXPOSURE"] }]
+    }
+    snapshot = FlagsEvaluationTest__snapshot({ "my-flag": datadogroku_flagsParseAssignment(raw) })
+    metadata = datadogroku_flagsEvaluate(snapshot, "my-flag", "boolean", false, 2000, invalid, invalid).flagMetadata
+    Assert.that(metadata.allocationKey).isEqualTo("alloc-1")
+    Assert.that(metadata.doLog).isTrue()
+    Assert.that(metadata.variationType).isEqualTo("boolean")
+    Assert.that(metadata["__dd_split_serial_id"]).isEqualTo(12)
+    Assert.that(metadata["__dd_feature.tier"]).isEqualTo("gold")
+    Assert.that(metadata["__dd_exposure_feature.tier"]).isEqualTo("gold")
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenConvertWholeNumbers_ThenIntegerAndDoubleSucceed() as string
+    for each variationType in ["integer", "float", "number"]
+        Assert.that(datadogroku_flagsConvertValue(5, variationType, "integer").value).isEqualTo(5)
+        Assert.that(datadogroku_flagsConvertValue(5, variationType, "float").value).isEqualTo(5.0)
+        wholeDouble# = 5
+        Assert.that(datadogroku_flagsConvertValue(wholeDouble#, variationType, "integer").value).isEqualTo(5)
+    end for
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenConvertFractionalNumber_ThenOnlyDoubleSucceeds() as string
+    fractional# = 1.5
+    Assert.that(datadogroku_flagsConvertValue(fractional#, "float", "integer").ok).isFalse()
+    Assert.that(datadogroku_flagsConvertValue(fractional#, "float", "float").value).isEqualTo(1.5)
+    return ""
+end function
+
+function FlagsEvaluationTest__WhenConvertLargeIntegers_ThenKeepExactValues() as string
+    large& = 9007199254740993&
+    Assert.that(datadogroku_flagsConvertValue(large&, "integer", "integer").value).isEqualTo(large&)
+    ' 2^53 + 1 has no exact double
+    Assert.that(datadogroku_flagsConvertValue(large&, "integer", "float").ok).isFalse()
+    outOfInt& = 2147483648&
+    Assert.that(Type(datadogroku_flagsConvertValue(outOfInt&, "integer", "integer").value)).isEqualTo("LongInteger")
+    Assert.that(Type(datadogroku_flagsConvertValue(2147483647, "integer", "integer").value)).isEqualTo("Integer")
+    return ""
+end function
