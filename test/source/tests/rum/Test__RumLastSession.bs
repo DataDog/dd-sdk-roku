@@ -383,7 +383,7 @@ function RumLastSessionTest__WhenFallbackLastViewEvent_ThenDatedBeforeExit() as 
 end function
 
 '----------------------------------------------------------------
-' Checks the stand-in survives the JSON round trip through the _last_view file
+' Checks the stand-in survives the JSON round trip passed to RumCrashReporterTask
 '----------------------------------------------------------------
 function RumLastSessionTest__WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip() as string
     ' When
@@ -403,5 +403,6 @@ function RumLastSessionTest__WhenFallbackLastViewEventInputsInvalid_ThenReturnsI
     Assert.that(datadogroku_fallbackLastViewEvent("", m.fakeExitTimestamp, m.fakeFields)).isInvalid("no session id")
     Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "", m.fakeFields)).isInvalid("no exit time")
     Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "not a date", m.fakeFields)).isInvalid("exit time that is not a date")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "1970-01-01T00:00:00Z", m.fakeFields)).isInvalid("epoch zero exit time")
     return ""
 end function
