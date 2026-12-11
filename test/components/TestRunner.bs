@@ -27,12 +27,16 @@ import "pkg:/source/tests/rum/Test__RumViewScope.bs"
 import "pkg:/source/tests/rum/Test__RumViewScope.bs"
 import "pkg:/source/tests/rum/Test__RumTelemetryScope.bs"
 import "pkg:/source/tests/rum/Test__RumCrashReporterTask.bs"
+import "pkg:/source/tests/flags/Test__FlagsConfiguration.bs"
+import "pkg:/source/tests/flags/Test__FlagsPrecompute.bs"
 
 import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
 import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
 import "pkg:/source/roku_modules/datadogroku/internalLogger.brs"
 import "pkg:/source/roku_modules/datadogroku/timeUtils.brs"
 import "pkg:/source/roku_modules/datadogroku/wrapper/DdUrlTransfer.brs"
+import "pkg:/source/roku_modules/datadogroku/flags/flagsConfiguration.brs"
+import "pkg:/source/roku_modules/datadogroku/flags/flagsPrecompute.brs"
 
 ' ****************************************************************
 ' * TestRunner: handles running tests
@@ -69,7 +73,10 @@ sub runTests()
         TestSuite__RumTelemetryScope,
         TestSuite__RumCrashReporterTask,
         ' Logs
-        TestSuite__LogsAgent
+        TestSuite__LogsAgent,
+        ' Feature Flags
+        TestSuite__FlagsConfiguration,
+        TestSuite__FlagsPrecompute
     ])
 
     ' setup logger
