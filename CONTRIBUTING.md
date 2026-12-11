@@ -52,7 +52,10 @@ The whole project is covered by a set of tests using Roku's official [Unit Testi
 
 **Note** in order to run the test app, you need to have a Roku device set up in development mode.
 
+The feature flags tests also run the shared fixtures of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data). Fetch the pinned fixtures into `test/fixtures/flags/precomputed` before you build the test app. The pin is in `ci/feature-flags-precomputed-fixtures.json`; use `--update` to move it.
+
 ```shell script
+python3 ci/sync-feature-flags-precomputed-fixtures.py
 npm test
 ```
 

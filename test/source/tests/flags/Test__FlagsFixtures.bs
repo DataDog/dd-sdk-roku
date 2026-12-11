@@ -1,0 +1,293 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'*****************************************************************
+'* Runs the shared precomputed-assignments fixtures of
+'* DataDog/ffe-system-test-data. Fetch them first with
+'* `python3 ci/sync-feature-flags-precomputed-fixtures.py`.
+'* Each case becomes one test; a case that does not apply to the
+'* "roku" platform is reported as skipped.
+'*****************************************************************
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsFixtures() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsFixtures"
+
+    index = ParseJson(ReadAsciiFile(FlagsFixturesTest__root() + "/index.json"))
+    if (GetInterface(index, "ifArray") = invalid or index.count() = 0)
+        this.addTest("WhenCorpusIsMissing_ThenFail", FlagsFixturesTest__WhenCorpusIsMissing_ThenFail)
+        return this
+    end if
+    for each path in index
+        fixture = ParseJson(ReadAsciiFile(FlagsFixturesTest__root() + "/" + path))
+        skip = not FlagsFixturesTest__applies(fixture)
+        this.addTest(path, FlagsFixturesTest__RunCase, invalid, invalid, path, true, skip)
+    end for
+
+    return this
+end function
+
+function FlagsFixturesTest__root() as string
+    return "pkg:/fixtures/flags/precomputed"
+end function
+
+function FlagsFixturesTest__platform() as string
+    return "roku"
+end function
+
+function FlagsFixturesTest__WhenCorpusIsMissing_ThenFail() as string
+    return "The flags fixture corpus is missing or empty; run python3 ci/sync-feature-flags-precomputed-fixtures.py before building the test channel."
+end function
+
+'----------------------------------------------------------------
+' @param item (dynamic) a fixture, an evaluation or a matcher
+' @return (boolean) true if the item applies to the roku platform
+'----------------------------------------------------------------
+function FlagsFixturesTest__applies(item as dynamic) as boolean
+    if (GetInterface(item, "ifAssociativeArray") = invalid)
+        return false
+    end if
+    if (item._include <> invalid)
+        for each filter in item._include
+            if (filter.platform = FlagsFixturesTest__platform())
+                return true
+            end if
+        end for
+        return false
+    end if
+    if (item._skip <> invalid)
+        for each filter in item._skip
+            if (filter.platform = FlagsFixturesTest__platform())
+                return false
+            end if
+        end for
+    end if
+    return true
+end function
+
+'----------------------------------------------------------------
+' Runs one fixture: a fresh pass, then a pass restored from the cache.
+' @param path (string) the fixture path, relative to the corpus root
+' @return (string) an empty string, or the failure message
+'----------------------------------------------------------------
+function FlagsFixturesTest__RunCase(path as string) as string
+    fixture = ParseJson(ReadAsciiFile(FlagsFixturesTest__root() + "/" + path))
+    parsed = datadogroku_flagsParseResponse(ReadAsciiFile(FlagsFixturesTest__root() + "/responses/" + path))
+    if (fixture.expectedResponseError <> invalid)
+        Assert.that(parsed).isInvalid("The response must be rejected")
+        return ""
+    end if
+    Assert.that(parsed).isNotInvalid("The response must be accepted")
+
+    for each restored in [false, true]
+        failure = FlagsFixturesTest__runPass(fixture, parsed, restored)
+        if (failure <> "")
+            if (restored)
+                return "[restored] " + failure
+            end if
+            return failure
+        end if
+    end for
+    return ""
+end function
+
+'----------------------------------------------------------------
+' @param fixture (object) the fixture
+' @param parsed (object) the parsed response
+' @param restored (boolean) true to serve the assignments as restored from the cache
+' @return (string) an empty string, or the failure message
+'----------------------------------------------------------------
+function FlagsFixturesTest__runPass(fixture as object, parsed as object, restored as boolean) as string
+    configuration = datadogroku_flagsNormalizeConfiguration({ clientToken: "pub", site: "us1", env: "test", rumIntegrationEnabled: false })
+    provider = datadogroku_flagsProviderCreate(configuration, invalid)
+    context = datadogroku_flagsNormalizeContext(fixture.context)
+    snapshot = {
+        flags: parsed.flags,
+        context: { targetingKey: context.targetingKey, attributes: context.attributes },
+        requestDate: datadogroku_getTimestamp(),
+        selection: invalid,
+        observeFullEvaluationData: parsed.observeFullEvaluationData
+    }
+    json = datadogroku_flagsSerializeSnapshot(snapshot, "fixture")
+    datadogroku_flagsProviderOnSnapshot(provider, { json: json, cached: restored, errorCode: invalid })
+
+    for each evaluation in fixture.evaluations
+        if (FlagsFixturesTest__applies(evaluation))
+            failure = FlagsFixturesTest__checkEvaluation(provider, evaluation, restored)
+            if (failure <> "")
+                return failure
+            end if
+        end if
+    end for
+
+    expectations = fixture.expectations ?? {}
+    exposures = []
+    for each event in provider.pendingExposures
+        exposures.push(ParseJson(FormatJson(event)))
+    end for
+    evaluations = []
+    for each row in datadogroku_flagsAggregatorDrain(provider.aggregator)
+        evaluations.push(ParseJson(FormatJson(row)))
+    end for
+    failure = FlagsFixturesTest__matchEvents("exposures", expectations.exposures, exposures, expectations.noUnmatchedEvents = true)
+    if (failure = "")
+        failure = FlagsFixturesTest__matchEvents("evaluationEvents", expectations.evaluationEvents, evaluations, expectations.noUnmatchedEvents = true)
+    end if
+    return failure
+end function
+
+'----------------------------------------------------------------
+' @param provider (object) the provider state
+' @param evaluation (object) the fixture evaluation
+' @param restored (boolean) true when the assignments are restored from the cache
+' @return (string) an empty string, or the failure message
+'----------------------------------------------------------------
+function FlagsFixturesTest__checkEvaluation(provider as object, evaluation as object, restored as boolean) as string
+    flagKey = evaluation.flag
+    details = datadogroku_flagsProviderResolve(provider, flagKey, evaluation.variationType, evaluation.defaultValue)
+    expected = evaluation.expectedResult
+    prefix = flagKey + " (" + evaluation.variationType + "): "
+
+    if (not FlagsFixturesTest__equals(details.value, expected.value))
+        return prefix + "expected value " + FormatJson([expected.value]) + " but was " + FormatJson([details.value])
+    end if
+    expectedReason = expected.reason
+    if (restored and expected.errorCode = invalid)
+        expectedReason = evaluation.restoredReason ?? "CACHED"
+    end if
+    if (details.reason <> expectedReason)
+        return prefix + "expected reason " + FormatJson([expectedReason]) + " but was " + FormatJson([details.reason])
+    end if
+    if (not FlagsFixturesTest__equals(details.errorCode, expected.errorCode))
+        return prefix + "expected errorCode " + FormatJson([expected.errorCode]) + " but was " + FormatJson([details.errorCode])
+    end if
+    if (expected.DoesExist("variantKey") and not FlagsFixturesTest__equals(details.variant, expected.variantKey))
+        return prefix + "expected variant " + FormatJson([expected.variantKey]) + " but was " + FormatJson([details.variant])
+    end if
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Consumes events with ordered, exclusive matchers.
+' @param name (string) the event kind, for messages
+' @param matchers (dynamic) the fixture matchers, or invalid
+' @param events (object) the emitted events
+' @param noUnmatchedEvents (boolean) true if every event must be consumed
+' @return (string) an empty string, or the failure message
+'----------------------------------------------------------------
+function FlagsFixturesTest__matchEvents(name as string, matchers as dynamic, events as object, noUnmatchedEvents as boolean) as string
+    consumed = []
+    for each event in events
+        consumed.push(false)
+    end for
+    if (matchers <> invalid)
+        for each matcher in matchers
+            if (FlagsFixturesTest__applies(matcher))
+                remaining = matcher._count
+                for i = 0 to events.count() - 1
+                    if (remaining > 0 and not consumed[i] and FlagsFixturesTest__isSubset(matcher, events[i]))
+                        consumed[i] = true
+                        remaining = remaining - 1
+                    end if
+                end for
+                if (remaining > 0)
+                    return name + ": matcher " + FormatJson(matcher) + " matched " + (matcher._count - remaining).toStr() + " of " + matcher._count.toStr() + " events in " + FormatJson(events)
+                end if
+            end if
+        end for
+    end if
+    if (noUnmatchedEvents)
+        for i = 0 to events.count() - 1
+            if (not consumed[i])
+                return name + ": unmatched event " + FormatJson(events[i])
+            end if
+        end for
+    end if
+    return ""
+end function
+
+'----------------------------------------------------------------
+' @param matcher (object) the expected fields; keys starting with "_" are control fields
+' @param actual (dynamic) the event or nested object
+' @return (boolean) true if every expected field matches
+'----------------------------------------------------------------
+function FlagsFixturesTest__isSubset(matcher as object, actual as dynamic) as boolean
+    if (GetInterface(actual, "ifAssociativeArray") = invalid)
+        return false
+    end if
+    for each key in matcher
+        if (key.Left(1) <> "_")
+            expected = matcher[key]
+            value = actual[key]
+            if (expected = invalid)
+                if (value <> invalid)
+                    return false
+                end if
+            else if (GetInterface(expected, "ifAssociativeArray") <> invalid)
+                if (not FlagsFixturesTest__isSubset(expected, value))
+                    return false
+                end if
+            else if (not FlagsFixturesTest__equals(value, expected))
+                return false
+            end if
+        end if
+    end for
+    return true
+end function
+
+'----------------------------------------------------------------
+' Compares JSON values, numbers by value (so -0 equals 0, 5 equals 5.0)
+' @param actual (dynamic) the actual value
+' @param expected (dynamic) the expected value
+' @return (boolean) true if both values are equal
+'----------------------------------------------------------------
+function FlagsFixturesTest__equals(actual as dynamic, expected as dynamic) as boolean
+    if (expected = invalid or actual = invalid)
+        return (expected = invalid and actual = invalid)
+    end if
+    if (datadogroku_flagsIsNumber(expected) and datadogroku_flagsIsNumber(actual))
+        if (datadogroku_flagsIsWholeNumberType(expected) and datadogroku_flagsIsWholeNumberType(actual))
+            left& = actual
+            right& = expected
+            return left& = right&
+        end if
+        left# = actual
+        right# = expected
+        return left# = right#
+    end if
+    if (GetInterface(expected, "ifAssociativeArray") <> invalid)
+        if (GetInterface(actual, "ifAssociativeArray") = invalid or actual.count() <> expected.count())
+            return false
+        end if
+        for each key in expected
+            if (not actual.DoesExist(key) or not FlagsFixturesTest__equals(actual[key], expected[key]))
+                return false
+            end if
+        end for
+        return true
+    end if
+    if (GetInterface(expected, "ifArray") <> invalid)
+        if (GetInterface(actual, "ifArray") = invalid or actual.count() <> expected.count())
+            return false
+        end if
+        for i = 0 to expected.count() - 1
+            if (not FlagsFixturesTest__equals(actual[i], expected[i]))
+                return false
+            end if
+        end for
+        return true
+    end if
+    if (Type(actual) <> Type(expected))
+        if (not (GetInterface(actual, "ifString") <> invalid and GetInterface(expected, "ifString") <> invalid))
+            if (not (GetInterface(actual, "ifBoolean") <> invalid and GetInterface(expected, "ifBoolean") <> invalid))
+                return false
+            end if
+        end if
+    end if
+    return actual = expected
+end function

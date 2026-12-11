@@ -1,0 +1,17 @@
+{
+  "sources": [
+    {
+      "name": "precomputed-assignments",
+      "format": "precomputed-assignments",
+      "path": "precomputed-assignments/",
+      "destination": "test/fixtures/flags/precomputed",
+      "commit": "9f66995c11b93f5c13dc8c27a95114ce50ea88bc",
+      "files": {
+        "schemas/precomputed-assignment.schema.json": "schema.json",
+        "precomputed-assignments/README.md": "README.md",
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
+    }
+  ]
+}

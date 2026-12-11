@@ -35,6 +35,7 @@ import "pkg:/source/tests/flags/Test__FlagsEvaluationTelemetry.bs"
 import "pkg:/source/tests/flags/Test__FlagsStore.bs"
 import "pkg:/source/tests/flags/Test__FlagsProvider.bs"
 import "pkg:/source/tests/flags/Test__FlagsAgent.bs"
+import "pkg:/source/tests/flags/Test__FlagsFixtures.bs"
 
 import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
 import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
@@ -93,7 +94,8 @@ sub runTests()
         TestSuite__FlagsEvaluationTelemetry,
         TestSuite__FlagsStore,
         TestSuite__FlagsProvider,
-        TestSuite__FlagsAgent
+        TestSuite__FlagsAgent,
+        TestSuite__FlagsFixtures
     ])
 
     ' setup logger
