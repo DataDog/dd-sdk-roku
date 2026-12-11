@@ -161,6 +161,22 @@ function readLastSessionId(applicationId as string, channelId = invalid as dynam
 end function
 
 ' ----------------------------------------------------------------
+' Logs a warning and reports SDK-internal error telemetry for registry I/O failures.
+' Called on error paths only so normal operation incurs zero Render-thread rendezvous.
+' @param message (string) static diagnostic message without raw identifiers
+' ----------------------------------------------------------------
+sub reportLastSessionRegistryError(message as string)
+    ddLogWarning(message)
+    if (m.global <> invalid and m.global.datadogRumAgent <> invalid)
+        m.global.datadogRumAgent.callfunc("addErrorTelemetry", {
+            number: 0
+            message: message
+            backtrace: []
+        })
+    end if
+end sub
+
+' ----------------------------------------------------------------
 ' Saves the tracked session id in the registry under a channel- and
 ' application-namespaced key, or clears it when empty.
 ' No-op when applicationId or channelId is missing, blank, or oversized.
@@ -197,7 +213,7 @@ sub saveLastSessionId(sessionId as string, applicationId as string, channelId = 
             return
         end if
         if (not section.Delete(key))
-            ddLogWarning("RumHelper: failed to delete last-session registry entry")
+            reportLastSessionRegistryError("RumHelper: failed to delete last-session registry entry")
             return
         end if
     else
@@ -207,12 +223,12 @@ sub saveLastSessionId(sessionId as string, applicationId as string, channelId = 
             channelId: resolvedChannelId
         })
         if (not section.Write(key, record))
-            ddLogWarning("RumHelper: failed to write last-session registry entry")
+            reportLastSessionRegistryError("RumHelper: failed to write last-session registry entry")
             return
         end if
     end if
     if (not section.Flush())
-        ddLogWarning("RumHelper: failed to flush last-session registry section")
+        reportLastSessionRegistryError("RumHelper: failed to flush last-session registry section")
     end if
 end sub
 
@@ -243,10 +259,10 @@ function takeLastSessionId(applicationId as string, channelId = invalid as dynam
     end if
     if (section.Delete(key))
         if (not section.Flush())
-            ddLogWarning("RumHelper: failed to flush last-session registry section after take")
+            reportLastSessionRegistryError("RumHelper: failed to flush last-session registry section after take")
         end if
     else
-        ddLogWarning("RumHelper: failed to delete last-session registry entry on take")
+        reportLastSessionRegistryError("RumHelper: failed to delete last-session registry entry on take")
     end if
     return sessionId
 end function
