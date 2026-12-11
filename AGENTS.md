@@ -20,6 +20,8 @@ Guidance for AI coding agents working in the Datadog SDK for Roku (`dd-sdk-roku`
 | `library/components/core/` | `WriterTask`, `MultiTrackUploaderTask` (Task nodes), `NetworkClient` (Node) |
 | `library/components/rum/` | `RumAgent`, `RumCrashReporterTask` (Task nodes), `RumScope` and its subclasses, `RumTelemetryScope` (Nodes) |
 | `library/components/logs/` | `LogsAgent` (Node) |
+| `library/components/flags/` | `FlagsClient` (Node, client layer), `FlagsAgent` and `FlagsFetcherTask` (Task nodes, provider layer) |
+| `library/source/flags/` | Feature flags entry point (`datadogFlags.bs`, `initializeFlags`) and pure flags logic (parsing, evaluation, exposures, evaluation telemetry, cache) |
 | `library/globals.md` | Global node fields used by the SDK |
 | `dist/` | **Generated** `.brs` and copied `.xml`, published to npm as `datadog-roku` |
 | `test/` | Unit test channel. Tests are `test/source/tests/**/Test__*.bs`; helpers in `test/source/asserts` and `test/source/mock` |
