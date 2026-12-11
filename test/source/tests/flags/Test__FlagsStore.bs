@@ -1,0 +1,96 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsStore() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsStore"
+
+    this.addTest("WhenSerializeAndDeserialize_ThenKeepSnapshot", FlagsStoreTest__WhenSerializeAndDeserialize_ThenKeepSnapshot, invalid, FlagsStoreTest__TearDown)
+    this.addTest("WhenDeserializeWithOtherScope_ThenReturnInvalid", FlagsStoreTest__WhenDeserializeWithOtherScope_ThenReturnInvalid, invalid, FlagsStoreTest__TearDown)
+    this.addTest("WhenDeserializeWithOtherSelection_ThenReturnInvalid", FlagsStoreTest__WhenDeserializeWithOtherSelection_ThenReturnInvalid, invalid, FlagsStoreTest__TearDown)
+    this.addTest("WhenDeserializeMalformed_ThenReturnInvalid", FlagsStoreTest__WhenDeserializeMalformed_ThenReturnInvalid, invalid, FlagsStoreTest__TearDown)
+    this.addTest("WhenWriteAndRead_ThenReturnSameJson", FlagsStoreTest__WhenWriteAndRead_ThenReturnSameJson, invalid, FlagsStoreTest__TearDown)
+    this.addTest("WhenWriteOverSizeLimit_ThenDeletePreviousSnapshot", FlagsStoreTest__WhenWriteOverSizeLimit_ThenDeletePreviousSnapshot, invalid, FlagsStoreTest__TearDown)
+
+    return this
+end function
+
+sub FlagsStoreTest__TearDown()
+    DeleteFile(datadogroku_flagsStorePath("test"))
+end sub
+
+function FlagsStoreTest__snapshot(selection as dynamic) as object
+    flags = datadogroku_flagsParseAssignments({
+        "my-flag": { allocationKey: "alloc", variationKey: "on", variationType: "integer", variationValue: 42, reason: "SPLIT", doLog: true, serialId: 9 },
+        "broken": { variationType: "date", variationValue: "x" }
+    })
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro" } })
+    return {
+        flags: flags,
+        context: { targetingKey: context.targetingKey, attributes: context.attributes },
+        requestDate: 1767225600000&,
+        selection: selection,
+        observeFullEvaluationData: true
+    }
+end function
+
+function FlagsStoreTest__WhenSerializeAndDeserialize_ThenKeepSnapshot() as string
+    ' Given
+    selection = { tags: ["checkout"], keyPatterns: [] }
+    json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(selection), "scope-1")
+
+    ' When
+    snapshot = datadogroku_flagsDeserializeSnapshot(json, "scope-1", selection)
+
+    ' Then
+    Assert.that(snapshot).isNotInvalid()
+    Assert.that(snapshot.context.targetingKey).isEqualTo("user-1")
+    Assert.that(snapshot.context.attributes["plan"]).isEqualTo("pro")
+    Assert.that(snapshot.requestDate).isEqualTo(1767225600000&)
+    Assert.that(snapshot.observeFullEvaluationData).isTrue()
+    Assert.that(snapshot.flags["my-flag"].variationValue).isEqualTo(42)
+    Assert.that(snapshot.flags["my-flag"].serialId).isEqualTo(9)
+    Assert.that(snapshot.flags["broken"].parseError).isTrue()
+    return ""
+end function
+
+function FlagsStoreTest__WhenDeserializeWithOtherScope_ThenReturnInvalid() as string
+    json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(invalid), "scope-1")
+    Assert.that(datadogroku_flagsDeserializeSnapshot(json, "scope-2", invalid)).isInvalid()
+    Assert.that(datadogroku_flagsDeserializeSnapshot(json, invalid, invalid)).isNotInvalid()
+    return ""
+end function
+
+function FlagsStoreTest__WhenDeserializeWithOtherSelection_ThenReturnInvalid() as string
+    json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot({ tags: ["a"], keyPatterns: [] }), "scope-1")
+    Assert.that(datadogroku_flagsDeserializeSnapshot(json, "scope-1", { tags: ["b"], keyPatterns: [] })).isInvalid()
+    Assert.that(datadogroku_flagsDeserializeSnapshot(json, "scope-1", invalid)).isInvalid()
+    return ""
+end function
+
+function FlagsStoreTest__WhenDeserializeMalformed_ThenReturnInvalid() as string
+    Assert.that(datadogroku_flagsDeserializeSnapshot("", invalid, invalid)).isInvalid()
+    Assert.that(datadogroku_flagsDeserializeSnapshot("{""version"":2}", invalid, invalid)).isInvalid()
+    Assert.that(datadogroku_flagsDeserializeSnapshot("{""version"":1,""flags"":{}}", invalid, invalid)).isInvalid()
+    return ""
+end function
+
+function FlagsStoreTest__WhenWriteAndRead_ThenReturnSameJson() as string
+    json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(invalid), "scope-1")
+    Assert.that(datadogroku_flagsStoreWrite("test", json)).isTrue()
+    Assert.that(datadogroku_flagsStoreRead("test")).isEqualTo(json)
+    return ""
+end function
+
+function FlagsStoreTest__WhenWriteOverSizeLimit_ThenDeletePreviousSnapshot() as string
+    datadogroku_flagsStoreWrite("test", "{}")
+    tooLarge = String(262145, "a")
+    Assert.that(datadogroku_flagsStoreWrite("test", tooLarge)).isFalse()
+    Assert.that(datadogroku_flagsStoreRead("test")).isEqualTo("")
+    return ""
+end function
