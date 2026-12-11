@@ -23,11 +23,20 @@ function TestSuite__FlagsFixtures() as object
         this.addTest("WhenCorpusIsMissing_ThenFail", FlagsFixturesTest__WhenCorpusIsMissing_ThenFail)
         return this
     end if
+    ' The runner calls tests without arguments, and m differs between runtimes:
+    ' the cases to run are kept on the global AA, in the order the runner calls them
+    pending = []
     for each path in index
         fixture = ParseJson(ReadAsciiFile(FlagsFixturesTest__root() + "/" + path))
         skip = not FlagsFixturesTest__applies(fixture)
-        this.addTest(path, FlagsFixturesTest__RunCase, invalid, invalid, path, true, skip)
+        if (not skip)
+            pending.push(path)
+        end if
+        this.addTest(path, FlagsFixturesTest__RunCase, invalid, invalid, invalid, false, skip)
     end for
+    globalAA = GetGlobalAA()
+    globalAA.flagsFixturePending = pending
+    globalAA.flagsFixtureNext = 0
 
     return this
 end function
@@ -72,10 +81,12 @@ end function
 
 '----------------------------------------------------------------
 ' Runs one fixture: a fresh pass, then a pass restored from the cache.
-' @param path (string) the fixture path, relative to the corpus root
 ' @return (string) an empty string, or the failure message
 '----------------------------------------------------------------
-function FlagsFixturesTest__RunCase(path as string) as string
+function FlagsFixturesTest__RunCase() as string
+    globalAA = GetGlobalAA()
+    path = globalAA.flagsFixturePending[globalAA.flagsFixtureNext]
+    globalAA.flagsFixtureNext = globalAA.flagsFixtureNext + 1
     fixture = ParseJson(ReadAsciiFile(FlagsFixturesTest__root() + "/" + path))
     parsed = datadogroku_flagsParseResponse(ReadAsciiFile(FlagsFixturesTest__root() + "/responses/" + path))
     if (fixture.expectedResponseError <> invalid)
@@ -261,11 +272,12 @@ function FlagsFixturesTest__equals(actual as dynamic, expected as dynamic) as bo
         return left# = right#
     end if
     if (GetInterface(expected, "ifAssociativeArray") <> invalid)
-        if (GetInterface(actual, "ifAssociativeArray") = invalid or actual.count() <> expected.count())
+        ' Flag values can have keys such as "count", so no method is called on them
+        if (GetInterface(actual, "ifAssociativeArray") = invalid or datadogroku_flagsAaCount(actual) <> datadogroku_flagsAaCount(expected))
             return false
         end if
         for each key in expected
-            if (not actual.DoesExist(key) or not FlagsFixturesTest__equals(actual[key], expected[key]))
+            if (not FlagsFixturesTest__equals(actual[key], expected[key]))
                 return false
             end if
         end for
