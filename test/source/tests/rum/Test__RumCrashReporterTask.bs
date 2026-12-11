@@ -28,6 +28,7 @@ function TestSuite__RumCrashReporterTask() as object
     this.addTest("WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing", RumCrashReporterTaskTest__WhenExitReasonIsIgnoredAndFallbackProvided_ThenDoNothing, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash", RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallbackProvided_ThenFallbackReportsCrash, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
     this.addTest("WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback", RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
+    this.addTest("WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash", RumCrashReporterTaskTest__WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash, RumCrashReporterTaskTest__SetUp, RumCrashReporterTaskTest__TearDown)
 
     return this
 end function
@@ -862,18 +863,32 @@ function RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallba
 end function
 
 '----------------------------------------------------------------
-' Given: empty, corrupt, and structurally invalid _last_view files exist alongside a fallback view JSON
+' Given: empty, corrupt, non-numeric date, and missing-ID _last_view files exist alongside a fallback view JSON
 '  When: exit reason is a crash
-'  Then: deletes the invalid files and reports the crash via fallbackLastViewEventJson
+'  Then: deletes all invalid files and reports the crash via fallbackLastViewEventJson
 '----------------------------------------------------------------
 function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_ThenDeletesFileAndReportsFallback() as string
     ' Given
     emptyLastViewFilePath = datadogroku_lastViewEventFilePath("empty_" + IG_GetString(16))
     corruptLastViewFilePath = datadogroku_lastViewEventFilePath("corrupt_" + IG_GetString(16))
-    invalidShapeLastViewFilePath = datadogroku_lastViewEventFilePath("shape_" + IG_GetString(16))
+    invalidDateLastViewFilePath = datadogroku_lastViewEventFilePath("date_" + IG_GetString(16))
+    missingIdsLastViewFilePath = datadogroku_lastViewEventFilePath("ids_" + IG_GetString(16))
     WriteAsciiFile(emptyLastViewFilePath, "")
     WriteAsciiFile(corruptLastViewFilePath, "{invalid-json")
-    WriteAsciiFile(invalidShapeLastViewFilePath, "{""_dd"":{},""view"":{},""date"":[]}")
+    WriteAsciiFile(invalidDateLastViewFilePath, FormatJson({
+        _dd: { document_version: 1 },
+        application: { id: IG_GetString(16) },
+        session: { id: IG_GetString(16) },
+        view: { id: IG_GetString(16), url: "Home", name: "Home", time_spent: 0 },
+        date: []
+    }))
+    WriteAsciiFile(missingIdsLastViewFilePath, FormatJson({
+        _dd: {},
+        application: {},
+        session: {},
+        view: {},
+        date: 1792521005000&
+    }))
 
     fallbackSessionId = IG_GetString(36)
     fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
@@ -899,6 +914,63 @@ function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_
     Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
     Assert.that(emptyLastViewFilePath).doesNotExist()
     Assert.that(corruptLastViewFilePath).doesNotExist()
-    Assert.that(invalidShapeLastViewFilePath).doesNotExist()
+    Assert.that(invalidDateLastViewFilePath).doesNotExist()
+    Assert.that(missingIdsLastViewFilePath).doesNotExist()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a valid cached _last_view file with non-numeric document_version and view.error.count
+'  When: exit reason is a crash
+'  Then: reports the crash and view update cleanly with counters defaulted to 1
+'----------------------------------------------------------------
+function RumCrashReporterTaskTest__WhenLastViewHasNonNumericCounters_ThenDefaultsToOneAndReportsCrash() as string
+    ' Given
+    fakeSessionId = IG_GetString(16)
+    fakePreviousViewEvent = {
+        _dd: {
+            document_version: "bad"
+        },
+        application: {
+            id: IG_GetString(16)
+        },
+        context: {},
+        date: 1792521005000&,
+        device: m.fakeDevice,
+        os: m.fakeOs,
+        service: IG_GetString(16),
+        session: {
+            has_replay: false,
+            id: fakeSessionId,
+            type: "user"
+        },
+        source: "roku",
+        type: "view",
+        view: {
+            id: IG_GetString(16),
+            url: "Home",
+            name: "Home",
+            time_spent: 0,
+            error: { count: "bad" }
+        }
+    }
+    lastViewFilePath = datadogroku_lastViewEventFilePath("counters_" + IG_GetString(16))
+    WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+    m.testedTask.lastExitOrTerminationReason = "EXIT_OUT_OF_MEMORY"
+
+    ' When
+    m.testedTask.control = "RUN"
+    sleep(150)
+
+    ' Then
+    updates = m.mockWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(2)
+    crashEvent = ParseJson(updates[0])
+    viewEvent = ParseJson(updates[1])
+    Assert.that(crashEvent.session.id).isEqualTo(fakeSessionId)
+    Assert.that(viewEvent._dd.document_version).isEqualTo(1)
+    Assert.that(viewEvent.view.error.count).isEqualTo(1)
+    Assert.that(viewEvent.view.crash.count).isEqualTo(1)
+    Assert.that(lastViewFilePath).doesNotExist()
     return ""
 end function

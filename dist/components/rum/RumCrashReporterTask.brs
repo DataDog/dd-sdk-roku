@@ -197,8 +197,17 @@ function isNumericValue(value as dynamic) as boolean
 end function
 
 ' ----------------------------------------------------------------
-' Validates the shape and numeric fields of a parsed last view event
-' before accessing nested fields or performing timestamp arithmetic
+' Checks whether a value is a non-empty BrightScript string
+' @param value (dynamic) the value to check
+' @return (boolean) true if value is a non-empty string
+' ----------------------------------------------------------------
+function isNonEmptyString(value as dynamic) as boolean
+    return GetInterface(value, "ifString") <> invalid and value <> ""
+end function
+
+' ----------------------------------------------------------------
+' Validates the shape, attribution IDs, and numeric fields of a parsed
+' last view event before accessing nested fields or performing arithmetic
 ' @param lastViewEvent (dynamic) parsed JSON object
 ' @return (boolean) true if valid for crash report generation
 ' ----------------------------------------------------------------
@@ -207,6 +216,9 @@ function isValidLastViewEvent(lastViewEvent as dynamic) as boolean
         return false
     end if
     if (GetInterface(lastViewEvent._dd, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.view, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.application, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.session, "ifAssociativeArray") = invalid)
+        return false
+    end if
+    if (not isNonEmptyString(lastViewEvent.application.id) or not isNonEmptyString(lastViewEvent.session.id) or not isNonEmptyString(lastViewEvent.view.id))
         return false
     end if
     if (not isNumericValue(lastViewEvent.date))

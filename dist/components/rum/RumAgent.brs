@@ -324,6 +324,7 @@ sub sendCrash(lastExitOrTerminationReason as string)
                         return ""
                     end if
                 end function)(error)))
+            addErrorTelemetry(error)
         end try
         if (lastExitInfo <> invalid)
             exitReason = lastExitInfo.exit_code
