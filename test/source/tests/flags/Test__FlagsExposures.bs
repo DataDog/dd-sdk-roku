@@ -1,0 +1,114 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsExposures() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsExposures"
+
+    this.addTest("WhenLruIsOverCapacity_ThenEvictLeastRecentlyUsed", FlagsExposuresTest__WhenLruIsOverCapacity_ThenEvictLeastRecentlyUsed)
+    this.addTest("WhenLruIsUsedManyTimes_ThenQueueStaysBounded", FlagsExposuresTest__WhenLruIsUsedManyTimes_ThenQueueStaysBounded)
+    this.addTest("WhenSameExposureTwice_ThenLogOnce", FlagsExposuresTest__WhenSameExposureTwice_ThenLogOnce)
+    this.addTest("WhenAssignmentChanges_ThenLogAgain", FlagsExposuresTest__WhenAssignmentChanges_ThenLogAgain)
+    this.addTest("WhenDoLogIsFalse_ThenNeverLog", FlagsExposuresTest__WhenDoLogIsFalse_ThenNeverLog)
+    this.addTest("WhenOtherSubject_ThenLogAgain", FlagsExposuresTest__WhenOtherSubject_ThenLogAgain)
+    this.addTest("WhenBuildExposureEvent_ThenMatchExposureSchema", FlagsExposuresTest__WhenBuildExposureEvent_ThenMatchExposureSchema)
+
+    return this
+end function
+
+function FlagsExposuresTest__assignment(variationKey as string, serialId as dynamic, doLog = true as boolean) as object
+    return datadogroku_flagsParseAssignment({
+        allocationKey: "alloc",
+        variationKey: variationKey,
+        variationType: "boolean",
+        variationValue: true,
+        reason: "SPLIT",
+        doLog: doLog,
+        serialId: serialId,
+        features: [{ key: "price", value: 2, destinations: ["EXPOSURE"] }, { key: "hidden", value: 3, destinations: ["EVALUATION"] }]
+    })
+end function
+
+function FlagsExposuresTest__WhenLruIsOverCapacity_ThenEvictLeastRecentlyUsed() as string
+    cache = datadogroku_flagsLruCreate(2)
+    datadogroku_flagsLruPut(cache, "a", 1)
+    datadogroku_flagsLruPut(cache, "b", 2)
+    Assert.that(datadogroku_flagsLruGet(cache, "a")).isEqualTo(1) ' "a" becomes the most recently used
+    datadogroku_flagsLruPut(cache, "c", 3)
+
+    Assert.that(datadogroku_flagsLruGet(cache, "b")).isInvalid()
+    Assert.that(datadogroku_flagsLruGet(cache, "a")).isEqualTo(1)
+    Assert.that(datadogroku_flagsLruGet(cache, "c")).isEqualTo(3)
+    Assert.that(cache.entries).hasSize(2)
+    return ""
+end function
+
+function FlagsExposuresTest__WhenLruIsUsedManyTimes_ThenQueueStaysBounded() as string
+    cache = datadogroku_flagsLruCreate(10)
+    for i = 1 to 500
+        datadogroku_flagsLruPut(cache, "key" + (i mod 20).toStr(), i)
+        datadogroku_flagsLruGet(cache, "key1")
+    end for
+    Assert.that(cache.entries).hasSize(10)
+    Assert.that(cache.queue.count() - cache.queueHead <= 80).isTrue()
+    return ""
+end function
+
+function FlagsExposuresTest__WhenSameExposureTwice_ThenLogOnce() as string
+    cache = datadogroku_flagsLruCreate(5000)
+    assignment = FlagsExposuresTest__assignment("on", 1)
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment)).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment)).isFalse()
+    return ""
+end function
+
+function FlagsExposuresTest__WhenAssignmentChanges_ThenLogAgain() as string
+    cache = datadogroku_flagsLruCreate(5000)
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("on", 1))).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", 1))).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", 2))).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", invalid))).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", invalid))).isFalse()
+    return ""
+end function
+
+function FlagsExposuresTest__WhenDoLogIsFalse_ThenNeverLog() as string
+    cache = datadogroku_flagsLruCreate(5000)
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("on", 1, false))).isFalse()
+    return ""
+end function
+
+function FlagsExposuresTest__WhenOtherSubject_ThenLogAgain() as string
+    cache = datadogroku_flagsLruCreate(5000)
+    assignment = FlagsExposuresTest__assignment("on", 1)
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment)).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-2", "my-flag", assignment)).isTrue()
+    Assert.that(datadogroku_flagsShouldLogExposure(cache, "user-1", "other-flag", assignment)).isTrue()
+    return ""
+end function
+
+function FlagsExposuresTest__WhenBuildExposureEvent_ThenMatchExposureSchema() as string
+    ' Given
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro" } })
+    timestamp& = 1767225600000&
+
+    ' When
+    event = ParseJson(FormatJson(datadogroku_flagsBuildExposureEvent("my-flag", FlagsExposuresTest__assignment("on", 3), context, timestamp&)))
+
+    ' Then
+    Assert.that(event.timestamp).isEqualTo(timestamp&)
+    Assert.that(event.allocation.key).isEqualTo("alloc")
+    Assert.that(event.flag.key).isEqualTo("my-flag")
+    Assert.that(event.variant.key).isEqualTo("on")
+    Assert.that(event.serial_id).isEqualTo(3)
+    Assert.that(event.subject.id).isEqualTo("user-1")
+    Assert.that(event.subject.attributes.plan).isEqualTo("pro")
+    Assert.that(event.features).hasSize(1)
+    Assert.that(event.features.price).isEqualTo(2)
+    return ""
+end function
