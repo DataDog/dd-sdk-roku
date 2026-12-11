@@ -313,6 +313,7 @@ sub sendCrash(lastExitOrTerminationReason as string)
             lastExitInfo = createObject("roAppManager").GetLastExitInfo()
         catch error
             ddLogWarning("RumAgent: GetLastExitInfo failed: " + (error.message ?? ""))
+            addErrorTelemetry(error)
         end try
         if (lastExitInfo <> invalid)
             exitReason = lastExitInfo.exit_code
