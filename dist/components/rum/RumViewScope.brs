@@ -24,6 +24,8 @@ sub init()
     m.actionCount = 0
     m.errorCount = 0
     m.resourceCount = 0
+    m.featureFlags = {}
+    m.featureFlags.SetModeCaseSensitive()
     datadogRumContext = (function(m)
             __bsConsequent = m.global.datadogRumContext
             if __bsConsequent <> invalid then
@@ -98,6 +100,8 @@ sub handleEvent(event as object, writer as object)
         sendViewUpdate(context, writer)
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
+    else if (event.eventType = "addFeatureFlagEvaluation")
+        addFeatureFlagEvaluation(event.name, event.value, context, writer)
     end if
 end sub
 
@@ -128,6 +132,28 @@ sub stopView(name as string, url as string, context as object, writer as object)
         return
     end if
     m.stopped = true
+    sendViewUpdate(context, writer)
+end sub
+
+' ----------------------------------------------------------------
+' Handles a feature flag evaluation: the view is updated when the flag value changes
+' @param name (string) the feature flag key
+' @param value (dynamic) the value of the evaluated flag
+' @param context (object) an assocarray of custom attributes to add to the view
+' @param writer (object) the writer node (see WriterTask component)
+' ----------------------------------------------------------------
+sub addFeatureFlagEvaluation(name as dynamic, value as dynamic, context as object, writer as object)
+    if (m.stopped or GetInterface(name, "ifString") = invalid or name = "")
+        return
+    end if
+    if (m.featureFlags.DoesExist(name) and FormatJson([
+        m.featureFlags[name]
+    ]) = FormatJson([
+        value
+    ]))
+        return
+    end if
+    m.featureFlags[name] = value
     sendViewUpdate(context, writer)
 end sub
 
@@ -577,6 +603,9 @@ sub sendViewUpdate(context as object, writer as object)
             }
         }
     }
+    if (m.featureFlags.count() > 0)
+        viewEvent.feature_flags = m.featureFlags
+    end if
     ddLogInfo("Tracking view update for view " + m.top.viewName + " (" + m.viewId + ")")
     jsonEvent = FormatJson(viewEvent)
     writer.writeEvent = jsonEvent
