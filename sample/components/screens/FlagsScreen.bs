@@ -1,0 +1,108 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+import "pkg:/source/roku_modules/datadogroku/internalLogger.brs"
+
+sub init()
+    datadogroku_ddLogThread("FlagsScreen.init()")
+
+    m.msgLabel = m.top.findNode("messageLabel")
+    m.stateLabel = m.top.findNode("stateLabel")
+    m.flagKeys = m.global.sampleFlagKeys ?? {}
+    m.items = [
+        "Set context: user-1 (plan: free)",
+        "Set context: user-2 (plan: premium)",
+        "Get boolean flag",
+        "Get string flag",
+        "Get integer flag",
+        "Get double flag",
+        "Get object flag",
+        "Get boolean flag details",
+        "Flush evaluations"
+    ]
+
+    m.flagsLabelList = m.top.findNode("flagsLabelList")
+    m.flagsLabelList.observeField("itemSelected", "onItemSelected")
+    list = CreateObject("RoSGNode", "ContentNode")
+    for each item in m.items
+        node = list.createChild("ContentNode")
+        node.title = item
+    end for
+    m.flagsLabelList.content = list
+
+    m.top.observeField("focusedChild", "onFocused")
+    m.isObserving = false
+end sub
+
+sub onFocused()
+    m.flagsLabelList.setFocus(true)
+    observeClient()
+end sub
+
+sub observeClient()
+    client = m.global.datadogFlagsClient
+    if (m.isObserving or client = invalid)
+        return
+    end if
+    m.isObserving = true
+    client.observeField("state", "onStateChanged")
+    client.observeField("providerEvent", "onProviderEvent")
+    client.observeField("contextResult", "onContextResult")
+    m.stateLabel.text = "State: " + client.state
+end sub
+
+sub onStateChanged(event as object)
+    m.stateLabel.text = "State: " + event.getData()
+end sub
+
+sub onProviderEvent(event as object)
+    data = event.getData()
+    m.msgLabel.text = "Provider event: " + FormatJson(data)
+end sub
+
+sub onContextResult(event as object)
+    m.msgLabel.text = "setEvaluationContext result: " + FormatJson(event.getData())
+end sub
+
+sub onItemSelected()
+    datadogroku_ddLogThread("onItemSelected")
+    client = m.global.datadogFlagsClient
+    if (client = invalid)
+        m.msgLabel.text = "The flags client is not initialized"
+        return
+    end if
+    observeClient()
+
+    itemSelected = m.flagsLabelList.itemSelected
+    if (itemSelected = 0)
+        requestId = client@.setEvaluationContext({ targetingKey: "user-1", attributes: { plan: "free" } })
+        m.msgLabel.text = "Fetching flags for user-1 (request " + requestId.toStr() + ")"
+    else if (itemSelected = 1)
+        requestId = client@.setEvaluationContext({ targetingKey: "user-2", attributes: { plan: "premium" } })
+        m.msgLabel.text = "Fetching flags for user-2 (request " + requestId.toStr() + ")"
+    else if (itemSelected = 2)
+        showValue("boolean", client@.getBooleanValue(flagKey("boolean"), false))
+    else if (itemSelected = 3)
+        showValue("string", client@.getStringValue(flagKey("string"), "default"))
+    else if (itemSelected = 4)
+        showValue("integer", client@.getIntegerValue(flagKey("integer"), 0))
+    else if (itemSelected = 5)
+        showValue("double", client@.getDoubleValue(flagKey("double"), 0.0))
+    else if (itemSelected = 6)
+        showValue("object", client@.getObjectValue(flagKey("object"), {}))
+    else if (itemSelected = 7)
+        m.msgLabel.text = "Details: " + FormatJson(client@.getBooleanDetails(flagKey("boolean"), false))
+    else if (itemSelected = 8)
+        client@.flush()
+        m.msgLabel.text = "Evaluations flushed"
+    end if
+end sub
+
+function flagKey(valueType as string) as string
+    return m.flagKeys[valueType] ?? ("roku-sample-" + valueType)
+end function
+
+sub showValue(valueType as string, value as dynamic)
+    m.msgLabel.text = flagKey(valueType) + " (" + valueType + ") = " + FormatJson([value])
+end sub
