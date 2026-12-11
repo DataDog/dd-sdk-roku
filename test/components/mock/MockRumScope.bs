@@ -37,7 +37,10 @@ function handleEvent(event as object, writer as object) as dynamic
         recordFieldUpdate("registryLastSessionOnHandleEvent", datadogroku_readLastSessionId(m.top.applicationId))
     end if
     recordFunctionCall("handleEvent", { event: event, writer: writer })
-    return getStubReturnValue("handleEvent", { event: event, writer: writer })
+    if (hasStub("handleEvent"))
+        return getStubReturnValue("handleEvent", { event: event, writer: writer })
+    end if
+    return invalid
 end function
 
 ' ----------------------------------------------------------------
