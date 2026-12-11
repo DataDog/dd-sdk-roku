@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 
+Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Copyright 2022-Today Datadog, Inc.
+-->
+<component name="MockFlagsRumAgent" extends="MockNode">
+    <script type="text/brightscript" uri="pkg:/components/mock/MockFlagsRumAgent.bs" />
+    <interface>
+        <!-- RumAgent -->
+        <function name="addFeatureFlagEvaluation" />
+    </interface>
+</component>

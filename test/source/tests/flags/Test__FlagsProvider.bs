@@ -1,0 +1,138 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsProvider() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsProvider"
+
+    this.addTest("WhenResolveWithoutSnapshot_ThenProviderNotReadyAndRecordError", FlagsProviderTest__WhenResolveWithoutSnapshot_ThenProviderNotReadyAndRecordError, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenResolveSuccess_ThenSendExposureOnce", FlagsProviderTest__WhenResolveSuccess_ThenSendExposureOnce, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenResolveWithTypeMismatch_ThenNoExposure", FlagsProviderTest__WhenResolveWithTypeMismatch_ThenNoExposure, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenTrackExposuresDisabled_ThenNoExposure", FlagsProviderTest__WhenTrackExposuresDisabled_ThenNoExposure, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenResolveSuccess_ThenReportVariantToRumOncePerView", FlagsProviderTest__WhenResolveSuccess_ThenReportVariantToRumOncePerView, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenRumIntegrationDisabled_ThenDoNotReportToRum", FlagsProviderTest__WhenRumIntegrationDisabled_ThenDoNotReportToRum, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenSnapshotIsCached_ThenReasonIsCached", FlagsProviderTest__WhenSnapshotIsCached_ThenReasonIsCached, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenSnapshotHasErrorCode_ThenReturnDefault", FlagsProviderTest__WhenSnapshotHasErrorCode_ThenReturnDefault, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+    this.addTest("WhenSetContext_ThenReturnIncreasingRequestIds", FlagsProviderTest__WhenSetContext_ThenReturnIncreasingRequestIds, FlagsProviderTest__SetUp, FlagsProviderTest__TearDown)
+
+    return this
+end function
+
+sub FlagsProviderTest__SetUp()
+    m.testSuite.mockRumAgent = CreateObject("roSGNode", "MockFlagsRumAgent")
+    if (not m.testSuite.global.hasField("datadogRumAgent"))
+        m.testSuite.global.addFields({ datadogRumAgent: invalid })
+    end if
+    m.testSuite.global.setField("datadogRumAgent", m.testSuite.mockRumAgent)
+    m.testSuite.provider = FlagsProviderTest__provider({})
+end sub
+
+sub FlagsProviderTest__TearDown()
+    m.testSuite.global.setField("datadogRumAgent", invalid)
+end sub
+
+function FlagsProviderTest__provider(overrides as object) as object
+    configuration = { clientToken: "pub", site: "us1", env: "test" }
+    configuration.append(overrides)
+    provider = datadogroku_flagsProviderCreate(datadogroku_flagsNormalizeConfiguration(configuration), invalid)
+    return provider
+end function
+
+sub FlagsProviderTest__install(provider as object, cached = false as boolean, errorCode = invalid as dynamic)
+    body = "{""data"":{""attributes"":{""flags"":{""my-flag"":{""allocationKey"":""alloc"",""variationKey"":""on"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true}}}}}"
+    snapshot = {
+        flags: datadogroku_flagsParseResponse(body).flags,
+        context: { targetingKey: "user-1", attributes: { plan: "pro" } },
+        requestDate: datadogroku_getTimestamp(),
+        selection: invalid,
+        observeFullEvaluationData: false
+    }
+    json = datadogroku_flagsSerializeSnapshot(snapshot, "scope")
+    datadogroku_flagsProviderOnSnapshot(provider, { json: json, cached: cached, errorCode: errorCode })
+end sub
+
+function FlagsProviderTest__WhenResolveWithoutSnapshot_ThenProviderNotReadyAndRecordError() as string
+    details = datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    Assert.that(details.errorCode).isEqualTo("PROVIDER_NOT_READY")
+    Assert.that(details.DoesExist("assignment")).isFalse()
+    rows = datadogroku_flagsAggregatorDrain(m.provider.aggregator)
+    Assert.that(rows).hasSize(1)
+    Assert.that(rows[0].error.message).isEqualTo("PROVIDER_NOT_READY")
+    Assert.that(m.provider.pendingExposures).hasSize(0)
+    return ""
+end function
+
+function FlagsProviderTest__WhenResolveSuccess_ThenSendExposureOnce() as string
+    FlagsProviderTest__install(m.provider)
+    details = datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    Assert.that(details.value).isTrue()
+    Assert.that(details.variant).isEqualTo("on")
+    Assert.that(m.provider.pendingExposures).hasSize(1)
+    exposure = m.provider.pendingExposures[0]
+    Assert.that(exposure.flag.key).isEqualTo("my-flag")
+    Assert.that(exposure.subject.id).isEqualTo("user-1")
+    rows = datadogroku_flagsAggregatorDrain(m.provider.aggregator)
+    Assert.that(rows).hasSize(1)
+    Assert.that(rows[0].evaluation_count).isEqualTo(2)
+    return ""
+end function
+
+function FlagsProviderTest__WhenResolveWithTypeMismatch_ThenNoExposure() as string
+    FlagsProviderTest__install(m.provider)
+    details = datadogroku_flagsProviderResolve(m.provider, "my-flag", "string", "x")
+    Assert.that(details.errorCode).isEqualTo("TYPE_MISMATCH")
+    Assert.that(m.provider.pendingExposures).hasSize(0)
+    return m.mockRumAgent@.assertNoInteractions()
+end function
+
+function FlagsProviderTest__WhenTrackExposuresDisabled_ThenNoExposure() as string
+    provider = FlagsProviderTest__provider({ trackExposures: false })
+    FlagsProviderTest__install(provider)
+    datadogroku_flagsProviderResolve(provider, "my-flag", "boolean", false)
+    Assert.that(provider.pendingExposures).hasSize(0)
+    return ""
+end function
+
+function FlagsProviderTest__WhenResolveSuccess_ThenReportVariantToRumOncePerView() as string
+    FlagsProviderTest__install(m.provider)
+    datadogroku_flagsProviderOnRumView(m.provider, "view-1")
+    datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    datadogroku_flagsProviderOnRumView(m.provider, "view-2")
+    datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    return m.mockRumAgent@.assertFunctionCalled("addFeatureFlagEvaluation", { name: "my-flag", value: "on" }, 2)
+end function
+
+function FlagsProviderTest__WhenRumIntegrationDisabled_ThenDoNotReportToRum() as string
+    provider = FlagsProviderTest__provider({ rumIntegrationEnabled: false })
+    FlagsProviderTest__install(provider)
+    datadogroku_flagsProviderResolve(provider, "my-flag", "boolean", false)
+    return m.mockRumAgent@.assertNoInteractions()
+end function
+
+function FlagsProviderTest__WhenSnapshotIsCached_ThenReasonIsCached() as string
+    FlagsProviderTest__install(m.provider, true)
+    Assert.that(datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false).reason).isEqualTo("CACHED")
+    return ""
+end function
+
+function FlagsProviderTest__WhenSnapshotHasErrorCode_ThenReturnDefault() as string
+    datadogroku_flagsProviderOnSnapshot(m.provider, { json: "", cached: false, errorCode: "GENERAL" })
+    details = datadogroku_flagsProviderResolve(m.provider, "my-flag", "boolean", false)
+    Assert.that(details.value).isFalse()
+    Assert.that(details.errorCode).isEqualTo("GENERAL")
+    return ""
+end function
+
+function FlagsProviderTest__WhenSetContext_ThenReturnIncreasingRequestIds() as string
+    first = datadogroku_flagsProviderSetContext(m.provider, { targetingKey: "a" })
+    second = datadogroku_flagsProviderSetContext(m.provider, { targetingKey: "b" })
+    Assert.that(second).isEqualTo(first + 1)
+    return ""
+end function

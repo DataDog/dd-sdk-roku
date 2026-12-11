@@ -33,6 +33,8 @@ import "pkg:/source/tests/flags/Test__FlagsEvaluation.bs"
 import "pkg:/source/tests/flags/Test__FlagsExposures.bs"
 import "pkg:/source/tests/flags/Test__FlagsEvaluationTelemetry.bs"
 import "pkg:/source/tests/flags/Test__FlagsStore.bs"
+import "pkg:/source/tests/flags/Test__FlagsProvider.bs"
+import "pkg:/source/tests/flags/Test__FlagsAgent.bs"
 
 import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
 import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
@@ -45,6 +47,7 @@ import "pkg:/source/roku_modules/datadogroku/flags/flagsEvaluation.brs"
 import "pkg:/source/roku_modules/datadogroku/flags/flagsExposures.brs"
 import "pkg:/source/roku_modules/datadogroku/flags/flagsEvaluationTelemetry.brs"
 import "pkg:/source/roku_modules/datadogroku/flags/flagsStore.brs"
+import "pkg:/source/roku_modules/datadogroku/flags/flagsProvider.brs"
 
 ' ****************************************************************
 ' * TestRunner: handles running tests
@@ -88,7 +91,9 @@ sub runTests()
         TestSuite__FlagsEvaluation,
         TestSuite__FlagsExposures,
         TestSuite__FlagsEvaluationTelemetry,
-        TestSuite__FlagsStore
+        TestSuite__FlagsStore,
+        TestSuite__FlagsProvider,
+        TestSuite__FlagsAgent
     ])
 
     ' setup logger

@@ -1,0 +1,266 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsAgent() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsAgent"
+
+    this.addTest("WhenSetup_ThenRegisterExposureAndEvaluationTracks", FlagsAgentTest__WhenSetup_ThenRegisterExposureAndEvaluationTracks, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenSetContext_ThenSendRequestAndReconcile", FlagsAgentTest__WhenSetContext_ThenSendRequestAndReconcile, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenResponseSucceeds_ThenPublishSnapshotAndReady", FlagsAgentTest__WhenResponseSucceeds_ThenPublishSnapshotAndReady, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenLateResponse_ThenDropIt", FlagsAgentTest__WhenLateResponse_ThenDropIt, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenRequestFails_ThenError", FlagsAgentTest__WhenRequestFails_ThenError, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenAuthorizationFails_ThenAssignmentAuthorizationFailed", FlagsAgentTest__WhenAuthorizationFails_ThenAssignmentAuthorizationFailed, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenRefreshFailsForSameContext_ThenStale", FlagsAgentTest__WhenRefreshFailsForSameContext_ThenStale, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenInvalidContext_ThenErrorWithInvalidContext", FlagsAgentTest__WhenInvalidContext_ThenErrorWithInvalidContext, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenInitializationTimesOut_ThenFailAndLateSuccessIsReady", FlagsAgentTest__WhenInitializationTimesOut_ThenFailAndLateSuccessIsReady, FlagsAgentTest__SetUpWithShortTimeout, FlagsAgentTest__TearDown)
+    this.addTest("WhenTrackExposure_ThenWriteEvent", FlagsAgentTest__WhenTrackExposure_ThenWriteEvent, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenTrackEvaluations_ThenWriteRows", FlagsAgentTest__WhenTrackEvaluations_ThenWriteRows, FlagsAgentTest__SetUp, FlagsAgentTest__TearDown)
+    this.addTest("WhenCachedSnapshotExists_ThenRestoreAsCached", FlagsAgentTest__WhenCachedSnapshotExists_ThenRestoreAsCached, FlagsAgentTest__SetUpWithCache, FlagsAgentTest__TearDown)
+
+    return this
+end function
+
+sub FlagsAgentTest__SetUp()
+    FlagsAgentTest__start({}, false)
+end sub
+
+sub FlagsAgentTest__SetUpWithShortTimeout()
+    FlagsAgentTest__start({ initializationTimeout: 100 }, false)
+end sub
+
+sub FlagsAgentTest__SetUpWithCache()
+    FlagsAgentTest__start({}, true)
+end sub
+
+sub FlagsAgentTest__start(overrides as object, withCache as boolean)
+    configuration = { clientToken: "pub" + IG_GetString(32), site: "us1", env: "test", service: "svc", version: "1.0" }
+    configuration.append(overrides)
+    m.testSuite.configuration = datadogroku_flagsNormalizeConfiguration(configuration)
+    m.testSuite.clientName = "agent-test"
+    DeleteFile(datadogroku_flagsStorePath(m.testSuite.clientName))
+    if (withCache)
+        config = m.testSuite.configuration
+        snapshot = {
+            flags: datadogroku_flagsParseAssignments(ParseJson(FlagsAgentTest__responseBody()).data.attributes.flags),
+            context: { targetingKey: "user-1", attributes: {} },
+            requestDate: datadogroku_getTimestamp(),
+            selection: invalid,
+            observeFullEvaluationData: false
+        }
+        scope = datadogroku_flagsStoreScope(config.site, config.env, config.clientToken)
+        datadogroku_flagsStoreWrite(m.testSuite.clientName, datadogroku_flagsSerializeSnapshot(snapshot, scope))
+    end if
+
+    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+    m.testSuite.mockFetcher = CreateObject("roSGNode", "MockFlagsFetcherTask")
+    m.testSuite.mockExposureWriter = CreateObject("roSGNode", "MockWriterTask")
+    m.testSuite.mockEvaluationWriter = CreateObject("roSGNode", "MockWriterTask")
+
+    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_FlagsAgent")
+    m.testSuite.testedNode.setFields({
+        configuration: m.testSuite.configuration,
+        clientName: m.testSuite.clientName,
+        uploader: m.testSuite.mockUploader,
+        fetcher: m.testSuite.mockFetcher,
+        exposureWriter: m.testSuite.mockExposureWriter,
+        evaluationWriter: m.testSuite.mockEvaluationWriter
+    })
+    m.testSuite.testedNode.control = "RUN"
+    sleep(100)
+end sub
+
+sub FlagsAgentTest__TearDown()
+    DeleteFile(datadogroku_flagsStorePath(m.testSuite.clientName))
+    m.testSuite.testedNode.control = "STOP"
+end sub
+
+function FlagsAgentTest__responseBody() as string
+    return "{""data"":{""attributes"":{""createdAt"":""2026-01-01T00:00:00Z"",""flags"":{""my-flag"":{""allocationKey"":""alloc"",""variationKey"":""on"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true}}}}}"
+end function
+
+sub FlagsAgentTest__setContext(requestId as integer, targetingKey as dynamic)
+    m.testedNode.setContext = { requestId: requestId, context: { targetingKey: targetingKey, attributes: { plan: "pro" } } }
+    sleep(100)
+end sub
+
+sub FlagsAgentTest__respond(seq as integer, status as integer, body as string)
+    m.mockFetcher.response = { seq: seq, status: status, body: body, selectionIgnored: "", failure: "" }
+    sleep(100)
+end sub
+
+function FlagsAgentTest__WhenSetup_ThenRegisterExposureAndEvaluationTracks() as string
+    tracks = m.mockUploader.tracks
+    exposures = invalid
+    evaluations = invalid
+    for each id in tracks
+        if (tracks[id].trackType = "exposures")
+            exposures = tracks[id]
+        else if (tracks[id].trackType = "flagevaluation")
+            evaluations = tracks[id]
+        end if
+    end for
+    Assert.that(exposures).isNotInvalid()
+    Assert.that(exposures.url).isEqualTo("https://browser-intake-datadoghq.com/api/v2/exposures")
+    Assert.that(exposures.queryParams.ddsource).isEqualTo("roku")
+    Assert.that(exposures.contentType).isEqualTo("text/plain;charset=UTF-8")
+    Assert.that(evaluations).isNotInvalid()
+    Assert.that(evaluations.url).isEqualTo("https://browser-intake-datadoghq.com/api/v2/flagevaluation")
+    Assert.that(evaluations.contentType).isEqualTo("application/json")
+    Assert.that(evaluations.payloadPostfix).isEqualTo("]}")
+    Assert.that(m.mockExposureWriter.payloadSeparator).isEqualTo(chr(10))
+    Assert.that(m.mockEvaluationWriter.payloadSeparator).isEqualTo(",")
+    return ""
+end function
+
+function FlagsAgentTest__WhenSetContext_ThenSendRequestAndReconcile() as string
+    ' When
+    FlagsAgentTest__setContext(1, "user-1")
+
+    ' Then
+    requests = m.mockFetcher@.getFieldUpdates("request")
+    Assert.that(requests).hasSize(1)
+    Assert.that(requests[0].seq).isEqualTo(1)
+    Assert.that(requests[0].url).isEqualTo("https://compute.ff-cdn.datadoghq.com/precompute-assignments")
+    Assert.that(requests[0].headers["dd-client-token"]).isEqualTo(m.configuration.clientToken)
+    body = ParseJson(requests[0].body)
+    Assert.that(body.data.attributes.subject.targeting_key).isEqualTo("user-1")
+    Assert.that(m.testedNode.status.state).isEqualTo("reconciling")
+    Assert.that(m.testedNode.status.event).isEqualTo("reconciling")
+    return ""
+end function
+
+function FlagsAgentTest__WhenResponseSucceeds_ThenPublishSnapshotAndReady() as string
+    ' Given
+    FlagsAgentTest__setContext(7, "user-1")
+
+    ' When
+    FlagsAgentTest__respond(1, 200, FlagsAgentTest__responseBody())
+
+    ' Then
+    Assert.that(m.testedNode.status.state).isEqualTo("ready")
+    Assert.that(m.testedNode.status.event).isEqualTo("ready")
+    Assert.that(m.testedNode.contextResult.requestId).isEqualTo(7)
+    Assert.that(m.testedNode.contextResult.success).isTrue()
+    published = m.testedNode.snapshot
+    Assert.that(published.cached).isFalse()
+    snapshot = datadogroku_flagsDeserializeSnapshot(published.json, invalid, invalid)
+    Assert.that(snapshot).isNotInvalid()
+    Assert.that(snapshot.flags["my-flag"].variationKey).isEqualTo("on")
+    Assert.that(snapshot.context.targetingKey).isEqualTo("user-1")
+    Assert.that(datadogroku_flagsStoreRead(m.clientName)).isEqualTo(published.json)
+    return ""
+end function
+
+function FlagsAgentTest__WhenLateResponse_ThenDropIt() as string
+    ' Given
+    FlagsAgentTest__setContext(1, "user-1")
+    FlagsAgentTest__setContext(2, "user-2")
+
+    ' When
+    FlagsAgentTest__respond(1, 200, FlagsAgentTest__responseBody())
+
+    ' Then
+    Assert.that(m.testedNode.status.state).isEqualTo("reconciling")
+    FlagsAgentTest__respond(2, 200, FlagsAgentTest__responseBody())
+    Assert.that(m.testedNode.status.state).isEqualTo("ready")
+    Assert.that(m.testedNode.contextResult.requestId).isEqualTo(2)
+    snapshot = datadogroku_flagsDeserializeSnapshot(m.testedNode.snapshot.json, invalid, invalid)
+    Assert.that(snapshot.context.targetingKey).isEqualTo("user-2")
+    return ""
+end function
+
+function FlagsAgentTest__WhenRequestFails_ThenError() as string
+    FlagsAgentTest__setContext(1, "user-1")
+    FlagsAgentTest__respond(1, 500, "")
+    Assert.that(m.testedNode.status.state).isEqualTo("error")
+    Assert.that(m.testedNode.contextResult.success).isFalse()
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("networkError")
+    Assert.that(m.testedNode.snapshot.errorCode).isEqualTo("PROVIDER_NOT_READY")
+    return ""
+end function
+
+function FlagsAgentTest__WhenAuthorizationFails_ThenAssignmentAuthorizationFailed() as string
+    FlagsAgentTest__setContext(1, "user-1")
+    FlagsAgentTest__respond(1, 401, "{""errors"":[{""code"":""ASSIGNMENT_AUTHORIZATION_FAILED""}]}")
+    Assert.that(m.testedNode.status.state).isEqualTo("error")
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("assignmentAuthorizationFailed")
+    Assert.that(m.testedNode.snapshot.errorCode).isEqualTo("GENERAL")
+    return ""
+end function
+
+function FlagsAgentTest__WhenRefreshFailsForSameContext_ThenStale() as string
+    ' Given
+    FlagsAgentTest__setContext(1, "user-1")
+    FlagsAgentTest__respond(1, 200, FlagsAgentTest__responseBody())
+
+    ' When
+    FlagsAgentTest__setContext(2, "user-1")
+    FlagsAgentTest__respond(2, 503, "")
+
+    ' Then
+    Assert.that(m.testedNode.status.state).isEqualTo("stale")
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("networkError")
+    Assert.that(m.testedNode.snapshot.json).isNotEmpty()
+    return ""
+end function
+
+function FlagsAgentTest__WhenInvalidContext_ThenErrorWithInvalidContext() as string
+    FlagsAgentTest__setContext(1, 42)
+    Assert.that(m.mockFetcher@.getFieldUpdates("request")).hasSize(0)
+    Assert.that(m.testedNode.status.state).isEqualTo("error")
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("invalidContext")
+    Assert.that(m.testedNode.snapshot.errorCode).isEqualTo("INVALID_CONTEXT")
+    return ""
+end function
+
+function FlagsAgentTest__WhenInitializationTimesOut_ThenFailAndLateSuccessIsReady() as string
+    ' Given
+    FlagsAgentTest__setContext(1, "user-1")
+
+    ' When
+    sleep(200)
+
+    ' Then
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("initializationTimedOut")
+    Assert.that(m.testedNode.status.state).isEqualTo("error")
+    FlagsAgentTest__respond(1, 200, FlagsAgentTest__responseBody())
+    Assert.that(m.testedNode.status.state).isEqualTo("ready")
+    Assert.that(m.testedNode.contextResult.error).isEqualTo("initializationTimedOut")
+    return ""
+end function
+
+function FlagsAgentTest__WhenTrackExposure_ThenWriteEvent() as string
+    m.testedNode.trackExposure = { timestamp: 1, flag: { key: "my-flag" } }
+    sleep(100)
+    updates = m.mockExposureWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    Assert.that(ParseJson(updates[0]).flag.key).isEqualTo("my-flag")
+    return ""
+end function
+
+function FlagsAgentTest__WhenTrackEvaluations_ThenWriteRows() as string
+    m.testedNode.trackEvaluations = [{ flag: { key: "a" } }, { flag: { key: "b" } }]
+    sleep(100)
+    updates = m.mockEvaluationWriter@.getFieldUpdates("writeEvent")
+    Assert.that(updates).hasSize(1)
+    rows = ParseJson("[" + updates[0] + "]")
+    Assert.that(rows).hasSize(2)
+    Assert.that(rows[1].flag.key).isEqualTo("b")
+    return ""
+end function
+
+function FlagsAgentTest__WhenCachedSnapshotExists_ThenRestoreAsCached() as string
+    published = m.testedNode.snapshot
+    Assert.that(published).isNotInvalid()
+    Assert.that(published.cached).isTrue()
+    snapshot = datadogroku_flagsDeserializeSnapshot(published.json, invalid, invalid)
+    Assert.that(snapshot.flags["my-flag"]).isNotInvalid()
+    Assert.that(m.testedNode.status.state).isEqualTo("notReady")
+    return ""
+end function
