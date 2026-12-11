@@ -20,8 +20,18 @@ end sub
 ' ----------------------------------------------------------------
 sub sendCrashReport()
     ddLogThread("RumCrashReporterTask.sendCrashReport()")
-    currentSessionlastViewEventFilePath = lastViewEventFilePath(m.top.instanceId)
-    m.lastExitOrTerminationReason = m.top.lastExitOrTerminationReason
+    fields = m.top.getFields()
+    m.writer = fields.writer
+    currentSessionlastViewEventFilePath = lastViewEventFilePath(fields.instanceId)
+    m.lastExitOrTerminationReason = fields.lastExitOrTerminationReason
+    fallbackLastViewEventJson = (function(fields)
+            __bsConsequent = fields.fallbackLastViewEventJson
+            if __bsConsequent <> invalid then
+                return __bsConsequent
+            else
+                return ""
+            end if
+        end function)(fields)
     ignoredExitEvents = (function(m)
             __bsConsequent = m.global.datadogIgnoredExitEvents
             if __bsConsequent <> invalid then
@@ -43,18 +53,20 @@ sub sendCrashReport()
         end for
     end if
     if (keep)
-        m.lastExitConsoleLog = m.top.lastExitConsoleLog
+        m.lastExitConsoleLog = fields.lastExitConsoleLog
     else
         ddLogInfo("Last exit status " + m.lastExitOrTerminationReason + " is not a crash, ignoring")
     end if
     folderPath = trackFolderPath("rum")
     filenames = ListDir(folderPath)
+    foundLastViewFile = false
     for each filename in filenames
         filePath = folderPath + "/" + filename
         ddLogVerbose("RumCrashReporterTask, checking file: " + filename)
         if (filePath = currentSessionlastViewEventFilePath)
             ddLogVerbose("Ignoring current session file: " + filename)
         else if (filename.Left(10) = "_last_view")
+            foundLastViewFile = true
             if (keep)
                 ddLogVerbose("Found last view file " + filePath)
                 sendCrashReportFromViewEventFile(filePath)
@@ -63,6 +75,10 @@ sub sendCrashReport()
             DeleteFile(filePath)
         end if
     end for
+    if (keep and not foundLastViewFile and fallbackLastViewEventJson <> "")
+        ddLogVerbose("No last view file found, using fallback last view event")
+        sendCrashReportFromViewEventJson(fallbackLastViewEventJson)
+    end if
     ddLogVerbose("RumCrashReporterTask, all checks done")
 end sub
 
@@ -73,11 +89,19 @@ end sub
 sub sendCrashReportFromViewEventFile(filepath as string)
     ddLogVerbose("Reading file " + filepath)
     lastViewEventJson = ReadAsciiFile(filepath)
+    sendCrashReportFromViewEventJson(lastViewEventJson)
+end sub
+
+' ----------------------------------------------------------------
+' Sends a crash report linked to the serialized last view event JSON
+' @param lastViewEventJson (string) serialized RUM view event JSON
+' ----------------------------------------------------------------
+sub sendCrashReportFromViewEventJson(lastViewEventJson as string)
     if (lastViewEventJson = "" or lastViewEventJson = invalid)
         ddLogWarning("A crash was detected but the last known view is empty, ignoring")
         return
     end if
-    ddLogVerbose("Parsing event from " + filepath)
+    ddLogVerbose("Parsing last view event")
     lastViewEvent = ParseJson(lastViewEventJson)
     if (lastViewEvent = invalid or lastViewEvent._dd = invalid or lastViewEvent.view = invalid or lastViewEvent.date = invalid)
         ddLogError("A crash was detected but the last view event is invalid")
@@ -134,7 +158,7 @@ sub sendCrashReportFromViewEventFile(filepath as string)
         }
     }
     ddLogInfo("RumCrashReporterTask, writing crash")
-    m.top.writer.writeEvent = FormatJson(crashEvent)
+    m.writer.writeEvent = FormatJson(crashEvent)
     sleep(50)
     lastViewEvent._dd.document_version = ((function(lastViewEvent)
             __bsConsequent = lastViewEvent._dd.document_version
@@ -159,5 +183,5 @@ sub sendCrashReportFromViewEventFile(filepath as string)
     }
     lastViewEvent.view.time_spent = timeSpentNs&
     ddLogInfo("RumCrashReporterTask, writing view update")
-    m.top.writer.writeEvent = FormatJson(lastViewEvent)
+    m.writer.writeEvent = FormatJson(lastViewEvent)
 end sub

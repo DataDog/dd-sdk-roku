@@ -65,6 +65,7 @@ function TestSuite__RumAgent() as object
     this.addTest("WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent", RumAgentTest__WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent, RumAgentTest__SetUp, RumAgentTest__TearDown)
     this.addTest("WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask", RumAgentTest__WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask, RumAgentTest__SetUpWithRealRumScope, RumAgentTest__TearDown)
     this.addTest("WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp", RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp, RumAgentTest__SetUp, RumAgentTest__TearDown)
+    this.addTest("WhenOsVersionBelow13_ThenSkipsLastSessionPersistence", RumAgentTest__WhenOsVersionBelow13_ThenSkipsLastSessionPersistence, RumAgentTest__SetUpOs12, RumAgentTest__TearDown)
 
     return this
 end function
@@ -80,7 +81,7 @@ sub RumAgentTest__SetUp()
     m.testSuite.fakeDeviceModel = IG_GetString(16)
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = IG_GetString(16)
+    m.testSuite.fakeOsVersionMajor = "13"
     m.testSuite.fakeEnv = IG_GetString(10)
     m.testSuite.fakeSite = IG_GetString(3)
     m.testSuite.fakeApplicationId = IG_GetString(32)
@@ -118,7 +119,7 @@ sub RumAgentTest__SetUpNoMock()
     m.testSuite.fakeDeviceModel = IG_GetString(16)
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = IG_GetString(16)
+    m.testSuite.fakeOsVersionMajor = "13"
     m.testSuite.fakeSite = IG_GetOneOf(["us1", "us3", "us5", "eu1"])
     m.testSuite.fakeApplicationId = IG_GetString(32)
     m.testSuite.fakeService = IG_GetString(32)
@@ -147,6 +148,47 @@ sub RumAgentTest__SetUpNoMock()
     sleep(100)
 end sub
 
+sub RumAgentTest__SetUpOs12()
+    ' Mocks
+    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+    m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+    m.testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
+    m.testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
+
+    ' Fake data (Roku OS 12: below OS 13 threshold for GetLastExitInfo)
+    m.testSuite.fakeDeviceModel = IG_GetString(16)
+    m.testSuite.fakeDeviceName = IG_GetString(16)
+    m.testSuite.fakeOsVersion = "12.5.0"
+    m.testSuite.fakeOsVersionMajor = "12"
+    m.testSuite.fakeEnv = IG_GetString(10)
+    m.testSuite.fakeSite = IG_GetString(3)
+    m.testSuite.fakeApplicationId = IG_GetString(32)
+    m.testSuite.fakeService = IG_GetString(32)
+    m.testSuite.fakeVersion = IG_GetString(32)
+    m.testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+
+    ' Tested Task
+    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
+    m.testSuite.testedNode.uploader = m.testSuite.mockUploader
+    m.testSuite.testedNode.writer = m.testSuite.mockWriter
+    m.testSuite.testedNode.rumScope = m.testSuite.mockRumScope
+    m.testSuite.testedNode.telemetryScope = m.testSuite.mockTelemetryScope
+    m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
+    m.testSuite.testedNode.site = m.testSuite.fakeSite
+    m.testSuite.testedNode.env = m.testSuite.fakeEnv
+    m.testSuite.testedNode.applicationId = m.testSuite.fakeApplicationId
+    m.testSuite.testedNode.service = m.testSuite.fakeService
+    m.testSuite.testedNode.version = m.testSuite.fakeVersion
+    m.testSuite.testedNode.deviceName = m.testSuite.fakeDeviceName
+    m.testSuite.testedNode.deviceModel = m.testSuite.fakeDeviceModel
+    m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
+    m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
+    m.testSuite.testedNode.control = "RUN"
+    sleep(100)
+end sub
+
 sub RumAgentTest__SetUpWithRealRumScope()
     ' Mocks (leave rumScope unset so RumAgent creates the real RumApplicationScope)
     m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
@@ -157,7 +199,7 @@ sub RumAgentTest__SetUpWithRealRumScope()
     m.testSuite.fakeDeviceModel = IG_GetString(16)
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = IG_GetString(16)
+    m.testSuite.fakeOsVersionMajor = "13"
     m.testSuite.fakeEnv = IG_GetString(10)
     m.testSuite.fakeSite = IG_GetString(3)
     m.testSuite.fakeApplicationId = IG_GetString(32)
@@ -1338,5 +1380,31 @@ function RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOthe
     Assert.that(clearedOwnSession).isEqualTo("")
     Assert.that(preservedOtherChannel).isEqualTo(otherChannelSessionId, "another channel's saved session must stay intact")
     Assert.that(preservedOtherApp).isEqualTo(otherAppSessionId, "another application's saved session must stay intact")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent running on Roku OS 12 (below OS 13 GetLastExitInfo support)
+'  When: rumScope returns a tracked session id from handleEvent
+'  Then: RumAgent skips writing to the session registry
+'----------------------------------------------------------------
+function RumAgentTest__WhenOsVersionBelow13_ThenSkipsLastSessionPersistence() as string
+    ' Given
+    fakeSessionId = IG_GetString(36)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addAction" } }, fakeSessionId)
+
+    ' When
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+    deadlineMs& = datadogroku_getTimestamp() + 1000
+    calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "addAction" } })
+    while (calls.count() = 0 and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "addAction" } })
+    end while
+    sleep(30)
+
+    ' Then
+    Assert.that(calls).hasSize(1)
+    Assert.that(RumAgentTest__ReadSavedLastSessionId(m.fakeApplicationId)).isEqualTo("", "Roku OS < 13 must skip session registry writes")
     return ""
 end function
