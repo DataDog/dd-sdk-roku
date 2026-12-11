@@ -862,7 +862,7 @@ function RumCrashReporterTaskTest__WhenOnlyCurrentSessionLastViewExistsAndFallba
 end function
 
 '----------------------------------------------------------------
-' Given: empty and malformed _last_view files exist alongside a fallback view JSON
+' Given: empty, corrupt, and structurally invalid _last_view files exist alongside a fallback view JSON
 '  When: exit reason is a crash
 '  Then: deletes the invalid files and reports the crash via fallbackLastViewEventJson
 '----------------------------------------------------------------
@@ -870,8 +870,10 @@ function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_
     ' Given
     emptyLastViewFilePath = datadogroku_lastViewEventFilePath("empty_" + IG_GetString(16))
     corruptLastViewFilePath = datadogroku_lastViewEventFilePath("corrupt_" + IG_GetString(16))
+    invalidShapeLastViewFilePath = datadogroku_lastViewEventFilePath("shape_" + IG_GetString(16))
     WriteAsciiFile(emptyLastViewFilePath, "")
     WriteAsciiFile(corruptLastViewFilePath, "{invalid-json")
+    WriteAsciiFile(invalidShapeLastViewFilePath, "{""_dd"":{},""view"":{},""date"":[]}")
 
     fallbackSessionId = IG_GetString(36)
     fallbackView = datadogroku_fallbackLastViewEvent(fallbackSessionId, "2026-10-20T18:30:05Z", {
@@ -897,5 +899,6 @@ function RumCrashReporterTaskTest__WhenLastViewFileIsInvalidAndFallbackProvided_
     Assert.that(crashEvent.session.id).isEqualTo(fallbackSessionId)
     Assert.that(emptyLastViewFilePath).doesNotExist()
     Assert.that(corruptLastViewFilePath).doesNotExist()
+    Assert.that(invalidShapeLastViewFilePath).doesNotExist()
     return ""
 end function

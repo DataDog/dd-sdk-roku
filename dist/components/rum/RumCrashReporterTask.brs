@@ -106,7 +106,7 @@ function sendCrashReportFromViewEventJson(lastViewEventJson as string) as boolea
     end if
     ddLogVerbose("Parsing last view event")
     lastViewEvent = ParseJson(lastViewEventJson)
-    if (lastViewEvent = invalid or lastViewEvent._dd = invalid or lastViewEvent.view = invalid or lastViewEvent.date = invalid)
+    if (not isValidLastViewEvent(lastViewEvent))
         ddLogError("A crash was detected but the last view event is invalid")
         ddLogError(lastViewEventJson)
         return false
@@ -163,23 +163,17 @@ function sendCrashReportFromViewEventJson(lastViewEventJson as string) as boolea
     ddLogInfo("RumCrashReporterTask, writing crash")
     m.writer.writeEvent = FormatJson(crashEvent)
     sleep(50)
-    lastViewEvent._dd.document_version = ((function(lastViewEvent)
-            __bsConsequent = lastViewEvent._dd.document_version
-            if __bsConsequent <> invalid then
-                return __bsConsequent
-            else
-                return 0
-            end if
-        end function)(lastViewEvent)) + 1
+    docVersion = 0
+    if (isNumericValue(lastViewEvent._dd.document_version))
+        docVersion = lastViewEvent._dd.document_version
+    end if
+    lastViewEvent._dd.document_version = docVersion + 1
+    errorCount = 0
+    if (GetInterface(lastViewEvent.view.error, "ifAssociativeArray") <> invalid and isNumericValue(lastViewEvent.view.error.count))
+        errorCount = lastViewEvent.view.error.count
+    end if
     lastViewEvent.view.error = {
-        count: ((function(lastViewEvent)
-                __bsConsequent = lastViewEvent.view.error.count
-                if __bsConsequent <> invalid then
-                    return __bsConsequent
-                else
-                    return 0
-                end if
-            end function)(lastViewEvent)) + 1
+        count: errorCount + 1
     }
     lastViewEvent.view.crash = {
         count: 1
@@ -187,5 +181,39 @@ function sendCrashReportFromViewEventJson(lastViewEventJson as string) as boolea
     lastViewEvent.view.time_spent = timeSpentNs&
     ddLogInfo("RumCrashReporterTask, writing view update")
     m.writer.writeEvent = FormatJson(lastViewEvent)
+    return true
+end function
+
+' ----------------------------------------------------------------
+' Checks whether a value is a BrightScript numeric type
+' @param value (dynamic) the value to check
+' @return (boolean) true if value is an int, long int, float, or double
+' ----------------------------------------------------------------
+function isNumericValue(value as dynamic) as boolean
+    if (value = invalid)
+        return false
+    end if
+    return GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifLongInt") <> invalid or GetInterface(value, "ifDouble") <> invalid or GetInterface(value, "ifFloat") <> invalid
+end function
+
+' ----------------------------------------------------------------
+' Validates the shape and numeric fields of a parsed last view event
+' before accessing nested fields or performing timestamp arithmetic
+' @param lastViewEvent (dynamic) parsed JSON object
+' @return (boolean) true if valid for crash report generation
+' ----------------------------------------------------------------
+function isValidLastViewEvent(lastViewEvent as dynamic) as boolean
+    if (GetInterface(lastViewEvent, "ifAssociativeArray") = invalid)
+        return false
+    end if
+    if (GetInterface(lastViewEvent._dd, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.view, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.application, "ifAssociativeArray") = invalid or GetInterface(lastViewEvent.session, "ifAssociativeArray") = invalid)
+        return false
+    end if
+    if (not isNumericValue(lastViewEvent.date))
+        return false
+    end if
+    if (lastViewEvent.view.time_spent <> invalid and not isNumericValue(lastViewEvent.view.time_spent))
+        return false
+    end if
     return true
 end function
