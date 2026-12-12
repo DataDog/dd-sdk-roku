@@ -1,0 +1,10 @@
+{
+  "name": "datadog-roku-simulator",
+  "private": true,
+  "description": "BrightScript Simulation Engine, used to run the test channel without a Roku device",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "brs-node": "2.7.3",
+    "brs-scenegraph": "0.7.3"
+  }
+}

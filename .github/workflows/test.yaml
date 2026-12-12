@@ -1,0 +1,22 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    name: Unit tests (BrightScript simulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    # Use full-length commit SHA of GitHub actions V6
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        node-version: '24'
+    - run: npm ci
+    - run: npm ci --prefix tools/simulator
+    - run: python3 ci/sync-feature-flags-precomputed-fixtures.py
+    - run: npm run test:simulator
