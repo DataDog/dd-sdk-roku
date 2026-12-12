@@ -67,36 +67,37 @@ end sub
 sub runTests()
     Runner = TestRunner()
 
-    Runner.SetFunctions([
+    suites = [
         ' Core
-        TestSuite__Datadog,
-        TestSuite__DdUrlTransfer,
-        TestSuite__FileUtils,
-        TestSuite__InternalLogger,
-        TestSuite__TimeUtils,
-        TestSuite__MultiTrackUploaderTask,
-        TestSuite__WriterTask,
+        { name: "Datadog", run: TestSuite__Datadog },
+        { name: "DdUrlTransfer", run: TestSuite__DdUrlTransfer },
+        { name: "FileUtils", run: TestSuite__FileUtils },
+        { name: "InternalLogger", run: TestSuite__InternalLogger },
+        { name: "TimeUtils", run: TestSuite__TimeUtils },
+        { name: "MultiTrackUploaderTask", run: TestSuite__MultiTrackUploaderTask },
+        { name: "WriterTask", run: TestSuite__WriterTask },
         ' RUM
-        TestSuite__RumAgent,
-        TestSuite__RumApplicationScope,
-        TestSuite__RumSessionScope,
-        TestSuite__RumActionScope,
-        TestSuite__RumViewScope,
-        TestSuite__RumTelemetryScope,
-        TestSuite__RumCrashReporterTask,
+        { name: "RumAgent", run: TestSuite__RumAgent },
+        { name: "RumApplicationScope", run: TestSuite__RumApplicationScope },
+        { name: "RumSessionScope", run: TestSuite__RumSessionScope },
+        { name: "RumActionScope", run: TestSuite__RumActionScope },
+        { name: "RumViewScope", run: TestSuite__RumViewScope },
+        { name: "RumTelemetryScope", run: TestSuite__RumTelemetryScope },
+        { name: "RumCrashReporterTask", run: TestSuite__RumCrashReporterTask },
         ' Logs
-        TestSuite__LogsAgent,
+        { name: "LogsAgent", run: TestSuite__LogsAgent },
         ' Feature Flags
-        TestSuite__FlagsConfiguration,
-        TestSuite__FlagsPrecompute,
-        TestSuite__FlagsEvaluation,
-        TestSuite__FlagsExposures,
-        TestSuite__FlagsEvaluationTelemetry,
-        TestSuite__FlagsStore,
-        TestSuite__FlagsProvider,
-        TestSuite__FlagsAgent,
-        TestSuite__FlagsFixtures
-    ])
+        { name: "FlagsConfiguration", run: TestSuite__FlagsConfiguration },
+        { name: "FlagsPrecompute", run: TestSuite__FlagsPrecompute },
+        { name: "FlagsEvaluation", run: TestSuite__FlagsEvaluation },
+        { name: "FlagsExposures", run: TestSuite__FlagsExposures },
+        { name: "FlagsEvaluationTelemetry", run: TestSuite__FlagsEvaluationTelemetry },
+        { name: "FlagsStore", run: TestSuite__FlagsStore },
+        { name: "FlagsProvider", run: TestSuite__FlagsProvider },
+        { name: "FlagsAgent", run: TestSuite__FlagsAgent },
+        { name: "FlagsFixtures", run: TestSuite__FlagsFixtures }
+    ]
+    Runner.SetFunctions(selectSuites(suites))
 
     ' setup logger
     Runner.Logger.SetVerbosity(1) ' 0=basic, 1=normal, 2=verboseFail, 3=verbose
@@ -106,9 +107,58 @@ sub runTests()
     ' run all tests to get one single report
     Runner.SetFailFast(false)
 
+    ' Headless runs keep the results in the task: reading them back from the scene
+    ' needs a rendezvous with the render thread, which the simulator does not serve
+    output = m.top.scene
+    if (m.global.testHeadless = true)
+        output = {}
+    end if
     try
-        Runner.Run(Runner.Logger, m.top.scene)
+        Runner.Run(Runner.Logger, output)
     catch e
+        if (m.global.testHeadless = true)
+            'bs:disable-next-line
+            print "TEST RUN CRASHED: " + FormatJson(e)
+        end if
         m.top.scene.crash = e
+        return
     end try
+    if (m.global.testHeadless = true)
+        'bs:disable-next-line
+        print summarize(output.testResults)
+    end if
 end sub
+
+' ----------------------------------------------------------------
+' @param results (dynamic) the final test results
+' @return (string) a one-line summary of the run
+' ----------------------------------------------------------------
+function summarize(results as dynamic) as string
+    if (results = invalid or results.Complete <> true)
+        return "TEST RUN INCOMPLETE"
+    end if
+    return "TEST RUN COMPLETE: total=" + results.total.toStr() + " passed=" + results.correct.toStr() + " failed=" + results.fail.toStr() + " crashed=" + results.crash.toStr() + " skipped=" + results.skipped.toStr()
+end function
+
+' ----------------------------------------------------------------
+' Keeps the suites named in the `testSuites` global field, or all
+' of them if the field is not set
+' @param suites (object) an array of {name, run}
+' @return (object) an array of suite functions
+' ----------------------------------------------------------------
+function selectSuites(suites as object) as object
+    selected = []
+    names = invalid
+    if (m.global.hasField("testSuites"))
+        names = {}
+        for each name in m.global.testSuites.split("|")
+            names[name] = true
+        end for
+    end if
+    for each suite in suites
+        if (names = invalid or names[suite.name] = true)
+            selected.push(suite.run)
+        end if
+    end for
+    return selected
+end function

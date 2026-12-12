@@ -27,7 +27,7 @@ end function
 function FlagsProviderTest__start() as object
     suite = { mockRumAgent: CreateObject("roSGNode", "MockFlagsRumAgent") }
     if (not m.global.hasField("datadogRumAgent"))
-        m.global.addFields({ datadogRumAgent: invalid })
+        m.global.addField("datadogRumAgent", "node", false)
     end if
     m.global.setField("datadogRumAgent", suite.mockRumAgent)
     suite.provider = FlagsProviderTest__provider({})
@@ -103,7 +103,7 @@ function FlagsProviderTest__WhenResolveWithTypeMismatch_ThenNoExposure() as stri
 end function
 
 function FlagsProviderTest__WhenTrackExposuresDisabled_ThenNoExposure() as string
-    t = FlagsProviderTest__start()
+    FlagsProviderTest__start()
     provider = FlagsProviderTest__provider({ trackExposures: false })
     FlagsProviderTest__install(provider)
     datadogroku_flagsProviderResolve(provider, "my-flag", "boolean", false)

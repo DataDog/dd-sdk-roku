@@ -15,7 +15,7 @@ end sub
 ' @param _ph (dynamic) no-op argument to avoid random crash on older Roku devices
 ' ----------------------------------------------------------------
 sub reset(_ph as dynamic)
-    m.mock.reset()
+    mockState().reset()
 end sub
 
 ' ----------------------------------------------------------------
@@ -24,7 +24,7 @@ end sub
 ' @param params (object) the parameters for the function
 ' ----------------------------------------------------------------
 sub recordFunctionCall(functionName as string, params as object)
-    m.mock.recordFunctionCall(functionName, params)
+    mockState().recordFunctionCall(functionName, params)
 end sub
 
 ' ----------------------------------------------------------------
@@ -33,7 +33,7 @@ end sub
 ' @param value (dynamic) the value of the field
 ' ----------------------------------------------------------------
 sub recordFieldUpdate(fieldName as string, value as dynamic)
-    m.mock.recordFieldUpdate(fieldName, value)
+    mockState().recordFieldUpdate(fieldName, value)
 end sub
 
 ' ----------------------------------------------------------------
@@ -44,7 +44,7 @@ end sub
 ' @param returnValue (dynamic) the value to return
 ' ----------------------------------------------------------------
 sub stubCall(functionName as string, params as object, returnValue as dynamic)
-    m.mock.stubCall(functionName, params, returnValue)
+    mockState().stubCall(functionName, params, returnValue)
 end sub
 
 ' ----------------------------------------------------------------
@@ -59,7 +59,7 @@ end sub
 '     message
 ' ----------------------------------------------------------------
 function assertFunctionCalled(functionName as string, params as object, times = 1 as integer) as string
-    return m.mock.assertFunctionCalled(functionName, params, times)
+    return mockState().assertFunctionCalled(functionName, params, times)
 end function
 
 ' ----------------------------------------------------------------
@@ -67,7 +67,7 @@ end function
 ' @return (object) an array with all the updated values of the field
 ' ----------------------------------------------------------------
 function getFieldUpdates(fieldName as string) as object
-    return m.mock.getFieldUpdates(fieldName)
+    return mockState().getFieldUpdates(fieldName)
 end function
 
 ' ----------------------------------------------------------------
@@ -77,7 +77,7 @@ end function
 '     message
 ' ----------------------------------------------------------------
 function assertNoInteractions(_ph as dynamic) as string
-    return m.mock.assertNoInteractions()
+    return mockState().assertNoInteractions()
 end function
 
 ' ----------------------------------------------------------------
@@ -87,7 +87,7 @@ end function
 ' @return (dynamic) the previously stubbed value, or invalid
 ' ----------------------------------------------------------------
 function getStubReturnValue(functionName as string, params as object) as dynamic
-    return m.mock.getStubReturnValue(functionName, params)
+    return mockState().getStubReturnValue(functionName, params)
 end function
 
 ' ----------------------------------------------------------------
@@ -99,5 +99,17 @@ end function
 '     message
 ' ----------------------------------------------------------------
 function captureFunctionCalls(functionName as string, params as object) as object
-    return m.mock.captureFunctionCalls(functionName, params)
+    return mockState().captureFunctionCalls(functionName, params)
+end function
+
+' ----------------------------------------------------------------
+' The simulator does not run the init() of a parent component, so the
+' mock state is also created on first use
+' @return (object) the mock state
+' ----------------------------------------------------------------
+function mockState() as object
+    if (m.mock = invalid)
+        m.mock = Mock()
+    end if
+    return m.mock
 end function
