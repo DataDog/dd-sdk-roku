@@ -59,7 +59,7 @@ python3 ci/sync-feature-flags-precomputed-fixtures.py
 npm test
 ```
 
-Part of the suites also run without a device, in the [BrightScript Simulation Engine](https://github.com/lvcabral/brs-engine). CI runs them on every pull request. The list of suites is in `tools/roku/simulator-test.sh`.
+Part of the suites also run without a device, in the [BrightScript Simulation Engine](https://github.com/lvcabral/brs-engine). The GitLab CI job `test:simulator` runs them on every pipeline. The list of suites is in `tools/roku/simulator-test.sh`.
 
 ```shell script
 npm ci --prefix tools/simulator
