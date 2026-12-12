@@ -33,3 +33,6 @@ sample/credentials.json
 
 # Local environment variables
 .env
+
+# Feature flags fixtures (fetched by ci/sync-feature-flags-precomputed-fixtures.py)
+test/fixtures/flags/precomputed

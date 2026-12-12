@@ -52,8 +52,18 @@ The whole project is covered by a set of tests using Roku's official [Unit Testi
 
 **Note** in order to run the test app, you need to have a Roku device set up in development mode.
 
+The feature flags tests also run the shared fixtures of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data). Fetch the pinned fixtures into `test/fixtures/flags/precomputed` before you build the test app. The pin is in `ci/feature-flags-precomputed-fixtures.json`; use `--update` to move it.
+
 ```shell script
+python3 ci/sync-feature-flags-precomputed-fixtures.py
 npm test
+```
+
+Part of the suites also run without a device, in the [BrightScript Simulation Engine](https://github.com/lvcabral/brs-engine). The GitLab CI job `test:simulator` runs them on every pipeline. The list of suites is in `tools/roku/simulator-test.sh`.
+
+```shell script
+npm ci --prefix tools/simulator
+npm run test:simulator
 ```
 
 ### Running the sample app
@@ -133,7 +143,7 @@ requests must:
 
  - Have a stated goal and detailed description of the changes made;
  - Include thorough test coverage and documentation, where applicable;
- - Pass all code quality checks (lint, spell check, license headers, `dist/` check, static channel analysis) on CI, and the unit tests (`npm test`) on a Roku device, since CI cannot run them;
+ - Pass all code quality checks (lint, spell check, license headers, `dist/` check, static channel analysis) and the simulator tests on CI, and the full unit tests (`npm test`) on a Roku device;
  - Receive at least one approval from a project member with push permissions.
 
 Make sure that your code is clean and readable, that your commits are small and

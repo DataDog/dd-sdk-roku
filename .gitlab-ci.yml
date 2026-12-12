@@ -122,8 +122,18 @@ analysis:check-dist:
 # TESTS
 ########################################################################################################################
 
+test:simulator:
+  extends:
+    - .node-configuration
+  stage: test
+  timeout: 30m
+  script:
+    - npm ci --prefix tools/simulator
+    - python3 ci/sync-feature-flags-precomputed-fixtures.py
+    - npm run test:simulator
+
 test:roku:
-# disabled for now as we need a device in CI to run the tests :/
+# manual, as it needs a Roku device; test:simulator runs the suites that do not
   when: manual
   extends:
     - .node-configuration

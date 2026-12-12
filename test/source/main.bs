@@ -17,6 +17,12 @@ sub RunUserInterface(args as dynamic)
         datadogVerbosity: 5 ' 0 = none; 1 = error; 2 = warning; 3 = info; 4 = verbose; 5 = log threads
     })
 
+    ' Headless runs (simulator in CI): `suites` restricts the run, and the result is printed as one line
+    m.global.addFields({ testHeadless: (args.headless = "true") })
+    if (args.suites <> invalid)
+        m.global.addFields({ testSuites: args.suites })
+    end if
+
     m.port = CreateObject("roMessagePort")
     screen.setMessagePort(m.port)
     m.scene = screen.CreateScene("TestScreen")

@@ -6,3 +6,13 @@
 
 /docs/ @DataDog/documentation @DataDog/rum-mobile
 *README.md @DataDog/documentation @DataDog/rum-mobile
+
+## Feature Flags
+
+/library/components/flags/ @DataDog/rum-mobile @DataDog/feature-flagging-and-experimentation-sdk
+/library/source/flags/ @DataDog/rum-mobile @DataDog/feature-flagging-and-experimentation-sdk
+/test/source/tests/flags/ @DataDog/rum-mobile @DataDog/feature-flagging-and-experimentation-sdk
+/test/components/mock/MockFlags* @DataDog/rum-mobile @DataDog/feature-flagging-and-experimentation-sdk
+/sample/components/screens/FlagsScreen.* @DataDog/rum-mobile @DataDog/feature-flagging-and-experimentation-sdk
+/ci/feature-flags-precomputed-fixtures.json @DataDog/feature-flagging-and-experimentation-sdk
+/ci/sync-feature-flags-precomputed-fixtures.py @DataDog/feature-flagging-and-experimentation-sdk

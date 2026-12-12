@@ -34,6 +34,7 @@ Copyright 2022-Today Datadog, Inc.
         <field id="addResource" type="assocarray" />
         <field id="addResources" type="array" />
         <field id="reportUserActivity" type="assocarray" />
+        <field id="addFeatureFlagEvaluation" type="assocarray" alwaysNotify="true" />
         <field id="addConfigTelemetry" type="assocarray" />
         <field id="addErrorTelemetry" type="assocarray" />
         <field id="addDebugTelemetry" type="assocarray" />
@@ -57,6 +58,7 @@ Copyright 2022-Today Datadog, Inc.
         <function name="addError" />
         <function name="addResource" />
         <function name="reportUserActivity" />
+        <function name="addFeatureFlagEvaluation" />
 
         <!-- Internal telemetry -->
         <function name="addConfigTelemetry" />

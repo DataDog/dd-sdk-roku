@@ -1,0 +1,185 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsConfiguration() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsConfiguration"
+
+    this.addTest("WhenGetAssignmentsUrl_ThenReturnComputeCdnUrlForEachSite", FlagsConfigurationTest__WhenGetAssignmentsUrl_ThenReturnComputeCdnUrlForEachSite)
+    this.addTest("WhenGetAssignmentsUrlForUnsupportedSite_ThenReturnEmpty", FlagsConfigurationTest__WhenGetAssignmentsUrlForUnsupportedSite_ThenReturnEmpty)
+    this.addTest("WhenNormalizeEmptyConfiguration_ThenUseDefaults", FlagsConfigurationTest__WhenNormalizeEmptyConfiguration_ThenUseDefaults)
+    this.addTest("WhenNormalizeFlushInterval_ThenClampToBounds", FlagsConfigurationTest__WhenNormalizeFlushInterval_ThenClampToBounds)
+    this.addTest("WhenNormalizeStaleAfterNotLessThanExpireAfter_ThenIgnoreStaleAfter", FlagsConfigurationTest__WhenNormalizeStaleAfterNotLessThanExpireAfter_ThenIgnoreStaleAfter)
+    this.addTest("WhenNormalizeCustomHeaders_ThenDropAssignmentTokenHeader", FlagsConfigurationTest__WhenNormalizeCustomHeaders_ThenDropAssignmentTokenHeader)
+    this.addTest("WhenCanonicalizeSelection_ThenTrimDeduplicateAndSort", FlagsConfigurationTest__WhenCanonicalizeSelection_ThenTrimDeduplicateAndSort)
+    this.addTest("WhenCanonicalizeSelectionOverLimit_ThenReturnInvalid", FlagsConfigurationTest__WhenCanonicalizeSelectionOverLimit_ThenReturnInvalid)
+    this.addTest("WhenCanonicalizeMalformedSelection_ThenReturnInvalid", FlagsConfigurationTest__WhenCanonicalizeMalformedSelection_ThenReturnInvalid)
+    this.addTest("WhenCanonicalizeEmptySelection_ThenReturnInvalid", FlagsConfigurationTest__WhenCanonicalizeEmptySelection_ThenReturnInvalid)
+
+    return this
+end function
+
+'----------------------------------------------------------------
+' Given: every supported site
+'  When: getting the precompute assignments URL
+'  Then: the compute.ff-cdn URL of the site is returned
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenGetAssignmentsUrl_ThenReturnComputeCdnUrlForEachSite() as string
+    Assert.that(datadogroku_flagsAssignmentsUrl("us1")).isEqualTo("https://compute.ff-cdn.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("us3")).isEqualTo("https://compute.ff-cdn.us3.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("us5")).isEqualTo("https://compute.ff-cdn.us5.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("eu1")).isEqualTo("https://compute.ff-cdn.datadoghq.eu/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("ap1")).isEqualTo("https://compute.ff-cdn.ap1.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("ap2")).isEqualTo("https://compute.ff-cdn.ap2.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("uk1")).isEqualTo("https://compute.ff-cdn.uk1.datadoghq.com/precompute-assignments")
+    Assert.that(datadogroku_flagsAssignmentsUrl("staging")).isEqualTo("https://compute.ff-cdn.datad0g.com/precompute-assignments")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a government or unknown site
+'  When: getting the precompute assignments URL
+'  Then: an empty URL is returned
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenGetAssignmentsUrlForUnsupportedSite_ThenReturnEmpty() as string
+    Assert.that(datadogroku_flagsAssignmentsUrl("us1_fed")).isEqualTo("")
+    Assert.that(datadogroku_flagsAssignmentsUrl(IG_GetString(8))).isEqualTo("")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a configuration with only a client token
+'  When: normalizing it
+'  Then: every option has its default value
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenNormalizeEmptyConfiguration_ThenUseDefaults() as string
+    ' Given
+    fakeClientToken = "pub" + IG_GetString(32)
+
+    ' When
+    config = datadogroku_flagsNormalizeConfiguration({ clientToken: fakeClientToken })
+
+    ' Then
+    Assert.that(config.clientToken).isEqualTo(fakeClientToken)
+    Assert.that(config.site).isEqualTo("us1")
+    Assert.that(config.initializationTimeoutMs).isEqualTo(5000)
+    Assert.that(config.trackExposures).isTrue()
+    Assert.that(config.trackEvaluations).isTrue()
+    Assert.that(config.rumIntegrationEnabled).isTrue()
+    Assert.that(config.evaluationFlushIntervalMs).isEqualTo(10000)
+    Assert.that(config.flagSelection).isInvalid()
+    Assert.that(config.staleAfterMs).isInvalid()
+    Assert.that(config.expireAfterMs).isInvalid()
+    Assert.that(config.customFlagsEndpoint).isEqualTo("")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: flush intervals out of the 1-60 s range
+'  When: normalizing them
+'  Then: they are clamped
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenNormalizeFlushInterval_ThenClampToBounds() as string
+    Assert.that(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 0.1 }).evaluationFlushIntervalMs).isEqualTo(1000)
+    Assert.that(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 600 }).evaluationFlushIntervalMs).isEqualTo(60000)
+    Assert.that(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 30 }).evaluationFlushIntervalMs).isEqualTo(30000)
+    Assert.that(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: "fast" }).evaluationFlushIntervalMs).isEqualTo(10000)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a staleAfter that is not less than expireAfter
+'  When: normalizing the configuration
+'  Then: staleAfter is ignored and expireAfter is kept
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenNormalizeStaleAfterNotLessThanExpireAfter_ThenIgnoreStaleAfter() as string
+    ' When
+    config = datadogroku_flagsNormalizeConfiguration({ staleAfter: 60, expireAfter: 60 })
+    valid = datadogroku_flagsNormalizeConfiguration({ staleAfter: 30, expireAfter: 60 })
+
+    ' Then
+    Assert.that(config.staleAfterMs).isInvalid()
+    Assert.that(config.expireAfterMs).isEqualTo(60000)
+    Assert.that(valid.staleAfterMs).isEqualTo(30000)
+    Assert.that(valid.expireAfterMs).isEqualTo(60000)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: custom headers with a DD-Assignment-Token header
+'  When: normalizing the configuration
+'  Then: the token header is dropped, other string headers are kept
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenNormalizeCustomHeaders_ThenDropAssignmentTokenHeader() as string
+    ' When
+    config = datadogroku_flagsNormalizeConfiguration({ customFlagsHeaders: { "Authorization": "Bearer x", "dd-assignment-TOKEN": "y", "X-Number": 42 } })
+
+    ' Then
+    Assert.that(config.customFlagsHeaders).hasSize(1)
+    Assert.that(config.customFlagsHeaders["Authorization"]).isEqualTo("Bearer x")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a selection with blank, duplicated and unsorted values
+'  When: canonicalizing it
+'  Then: values are trimmed, unique and sorted
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenCanonicalizeSelection_ThenTrimDeduplicateAndSort() as string
+    ' When
+    selection = datadogroku_flagsCanonicalizeSelection({ tags: [" checkout ", "beta", "checkout", "  "], keyPatterns: ["b-*", "a-*"] })
+
+    ' Then
+    Assert.that(selection).isNotInvalid()
+    Assert.that(FormatJson(selection.tags)).isEqualTo("[""beta"",""checkout""]")
+    Assert.that(FormatJson(selection.keyPatterns)).isEqualTo("[""a-*"",""b-*""]")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: selections over a limit
+'  When: canonicalizing them
+'  Then: invalid is returned (every flag is loaded)
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenCanonicalizeSelectionOverLimit_ThenReturnInvalid() as string
+    ' Given
+    tags = []
+    for i = 1 to 32
+        tags.push("tag-" + i.toStr())
+    end for
+    longPattern = String(201, "a")
+
+    ' Then
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ tags: tags })).isInvalid()
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ keyPatterns: [longPattern] })).isInvalid()
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ tags: [longPattern] })).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: malformed selections
+'  When: canonicalizing them
+'  Then: invalid is returned
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenCanonicalizeMalformedSelection_ThenReturnInvalid() as string
+    Assert.that(datadogroku_flagsCanonicalizeSelection("checkout")).isInvalid()
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ tags: "checkout" })).isInvalid()
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ tags: [42] })).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a selection without any value
+'  When: canonicalizing it
+'  Then: invalid is returned
+'----------------------------------------------------------------
+function FlagsConfigurationTest__WhenCanonicalizeEmptySelection_ThenReturnInvalid() as string
+    Assert.that(datadogroku_flagsCanonicalizeSelection({ tags: [], keyPatterns: [" "] })).isInvalid()
+    Assert.that(datadogroku_flagsCanonicalizeSelection(invalid)).isInvalid()
+    return ""
+end function

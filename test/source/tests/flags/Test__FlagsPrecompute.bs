@@ -1,0 +1,386 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__FlagsPrecompute() as object
+    this = BaseTestSuite()
+    this.Name = "FlagsPrecompute"
+
+    this.addTest("WhenNormalizeContext_ThenExtractAssignmentToken", FlagsPrecomputeTest__WhenNormalizeContext_ThenExtractAssignmentToken)
+    this.addTest("WhenNormalizeContextWithUnusableToken_ThenDropToken", FlagsPrecomputeTest__WhenNormalizeContextWithUnusableToken_ThenDropToken)
+    this.addTest("WhenNormalizeContextWithNestedAttribute_ThenDropAttribute", FlagsPrecomputeTest__WhenNormalizeContextWithNestedAttribute_ThenDropAttribute)
+    this.addTest("WhenNormalizeInvalidContext_ThenReturnInvalid", FlagsPrecomputeTest__WhenNormalizeInvalidContext_ThenReturnInvalid)
+    this.addTest("WhenKeysAreMethodNames_ThenDoNotCrash", FlagsPrecomputeTest__WhenKeysAreMethodNames_ThenDoNotCrash)
+    this.addTest("WhenBuildRequestBody_ThenMatchPrecomputeSchema", FlagsPrecomputeTest__WhenBuildRequestBody_ThenMatchPrecomputeSchema)
+    this.addTest("WhenBuildRequestBodyWithSelection_ThenSendFlagSelection", FlagsPrecomputeTest__WhenBuildRequestBodyWithSelection_ThenSendFlagSelection)
+    this.addTest("WhenBuildRequestHeaders_ThenSendTokenServiceAndApplicationId", FlagsPrecomputeTest__WhenBuildRequestHeaders_ThenSendTokenServiceAndApplicationId)
+    this.addTest("WhenBuildRequestHeadersForDefaultEndpoint_ThenIgnoreCustomHeaders", FlagsPrecomputeTest__WhenBuildRequestHeadersForDefaultEndpoint_ThenIgnoreCustomHeaders)
+    this.addTest("WhenParseResponse_ThenReturnAssignments", FlagsPrecomputeTest__WhenParseResponse_ThenReturnAssignments)
+    this.addTest("WhenParseResponseWithBadEntries_ThenSkipThemOneByOne", FlagsPrecomputeTest__WhenParseResponseWithBadEntries_ThenSkipThemOneByOne)
+    this.addTest("WhenParseResponseWithFeatures_ThenKeepValidFeatures", FlagsPrecomputeTest__WhenParseResponseWithFeatures_ThenKeepValidFeatures)
+    this.addTest("WhenParseResponseWithDependentFields_ThenIgnoreThem", FlagsPrecomputeTest__WhenParseResponseWithDependentFields_ThenIgnoreThem)
+    this.addTest("WhenParseInvalidResponse_ThenReturnInvalid", FlagsPrecomputeTest__WhenParseInvalidResponse_ThenReturnInvalid)
+    this.addTest("WhenParseObfuscatedResponse_ThenReturnInvalid", FlagsPrecomputeTest__WhenParseObfuscatedResponse_ThenReturnInvalid)
+    this.addTest("WhenParseResponseWithObserveFullEvaluationData_ThenKeepConsent", FlagsPrecomputeTest__WhenParseResponseWithObserveFullEvaluationData_ThenKeepConsent)
+    this.addTest("WhenCheckAuthorizationFailure_ThenRequireTypedError", FlagsPrecomputeTest__WhenCheckAuthorizationFailure_ThenRequireTypedError)
+    this.addTest("WhenSortedJson_ThenKeysAreSorted", FlagsPrecomputeTest__WhenSortedJson_ThenKeysAreSorted)
+
+    return this
+end function
+
+'----------------------------------------------------------------
+' Given: a context with a usable dd_assignment_token
+'  When: normalizing it
+'  Then: the token is extracted and removed from the attributes
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenNormalizeContext_ThenExtractAssignmentToken() as string
+    ' When
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro", dd_assignment_token: "eyJ.abc.def" } })
+
+    ' Then
+    Assert.that(context).isNotInvalid()
+    Assert.that(context.targetingKey).isEqualTo("user-1")
+    Assert.that(context.assignmentToken).isEqualTo("eyJ.abc.def")
+    Assert.that(context.attributes).hasSize(1)
+    Assert.that(context.attributes["plan"]).isEqualTo("pro")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: contexts with unusable tokens
+'  When: normalizing them
+'  Then: no token is kept, and the attribute is still removed
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenNormalizeContextWithUnusableToken_ThenDropToken() as string
+    withSpace = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { dd_assignment_token: "a b" } })
+    empty = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { dd_assignment_token: "" } })
+    number = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { dd_assignment_token: 42 } })
+
+    Assert.that(withSpace.assignmentToken).isInvalid()
+    Assert.that(withSpace.attributes).isEmpty()
+    Assert.that(empty.assignmentToken).isInvalid()
+    Assert.that(number.assignmentToken).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a context with a nested attribute
+'  When: normalizing it
+'  Then: only scalar attributes are kept
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenNormalizeContextWithNestedAttribute_ThenDropAttribute() as string
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { nested: { a: 1 }, list: [1], ok: true, visits: 3, ratio: 0.5 } })
+
+    Assert.that(context.attributes).hasSize(3)
+    Assert.that(context.attributes["ok"]).isTrue()
+    Assert.that(context.attributes["visits"]).isEqualTo(3)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: invalid contexts
+'  When: normalizing them
+'  Then: invalid is returned
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenNormalizeInvalidContext_ThenReturnInvalid() as string
+    Assert.that(datadogroku_flagsNormalizeContext(invalid)).isInvalid()
+    Assert.that(datadogroku_flagsNormalizeContext({ attributes: {} })).isInvalid()
+    Assert.that(datadogroku_flagsNormalizeContext({ targetingKey: 42 })).isInvalid()
+    Assert.that(datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: "plan" })).isInvalid()
+    Assert.that(datadogroku_flagsNormalizeContext({ targetingKey: "" })).isNotInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: an env and a context
+'  When: building the request body
+'  Then: it matches the precompute-assignments-request schema
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenBuildRequestBody_ThenMatchPrecomputeSchema() as string
+    ' Given
+    fakeEnv = IG_GetString(8)
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro", dd_assignment_token: "secret" } })
+
+    ' When
+    body = ParseJson(datadogroku_flagsBuildRequestBody(fakeEnv, context, invalid, "1.2.3"))
+
+    ' Then
+    Assert.that(body.data.type).isEqualTo("precompute-assignments-request")
+    Assert.that(body.data.attributes.env.dd_env).isEqualTo(fakeEnv)
+    Assert.that(body.data.attributes.source.sdk_name).isEqualTo("dd-sdk-roku")
+    Assert.that(body.data.attributes.source.sdk_version).isEqualTo("1.2.3")
+    Assert.that(body.data.attributes.subject.targeting_key).isEqualTo("user-1")
+    Assert.that(body.data.attributes.subject.targeting_attributes).hasSize(1)
+    Assert.that(body.data.attributes.subject.targeting_attributes.plan).isEqualTo("pro")
+    Assert.that(body.data.attributes.flag_selection).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a flag selection
+'  When: building the request body
+'  Then: it contains flag_selection with tags and key_patterns
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenBuildRequestBodyWithSelection_ThenSendFlagSelection() as string
+    ' Given
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1" })
+    selection = { tags: ["checkout"], keyPatterns: ["checkout-*"] }
+
+    ' When
+    body = ParseJson(datadogroku_flagsBuildRequestBody("prod", context, selection, "1.2.3"))
+
+    ' Then
+    Assert.that(body.data.attributes.flag_selection.tags[0]).isEqualTo("checkout")
+    Assert.that(body.data.attributes.flag_selection.key_patterns[0]).isEqualTo("checkout-*")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a configuration with RUM and a context with a token
+'  When: building the request headers
+'  Then: the client token, application ID, service and token headers are set
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenBuildRequestHeaders_ThenSendTokenServiceAndApplicationId() as string
+    ' Given
+    config = datadogroku_flagsNormalizeConfiguration({ clientToken: "pub123", applicationId: "app-1", service: "svc" })
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "u", attributes: { dd_assignment_token: "tok" } })
+
+    ' When
+    headers = datadogroku_flagsBuildRequestHeaders(config, context)
+
+    ' Then
+    Assert.that(headers["Content-Type"]).isEqualTo("application/vnd.api+json")
+    Assert.that(headers["dd-client-token"]).isEqualTo("pub123")
+    Assert.that(headers["dd-application-id"]).isEqualTo("app-1")
+    Assert.that(headers["dd-service"]).isEqualTo("svc")
+    Assert.that(headers["DD-Assignment-Token"]).isEqualTo("tok")
+    Assert.that(headers["X-DD-FEATURE-FLAGS-CAPABILITIES"]).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: custom headers without a custom endpoint
+'  When: building the request headers
+'  Then: the custom headers are not sent; with a custom endpoint, they are
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenBuildRequestHeadersForDefaultEndpoint_ThenIgnoreCustomHeaders() as string
+    ' Given
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "u" })
+    defaultConfig = datadogroku_flagsNormalizeConfiguration({ clientToken: "pub", customFlagsHeaders: { "Authorization": "Bearer x" } })
+    proxyConfig = datadogroku_flagsNormalizeConfiguration({ clientToken: "pub", customFlagsEndpoint: "https://proxy.example.com/flags", customFlagsHeaders: { "Authorization": "Bearer x" } })
+
+    ' Then
+    Assert.that(datadogroku_flagsBuildRequestHeaders(defaultConfig, context)["Authorization"]).isInvalid()
+    Assert.that(datadogroku_flagsBuildRequestHeaders(proxyConfig, context)["Authorization"]).isEqualTo("Bearer x")
+    Assert.that(datadogroku_flagsBuildRequestHeaders(defaultConfig, context)["dd-application-id"]).isInvalid()
+    Assert.that(datadogroku_flagsBuildRequestHeaders(defaultConfig, context)["DD-Assignment-Token"]).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a valid response
+'  When: parsing it
+'  Then: every assignment is returned
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponse_ThenReturnAssignments() as string
+    ' Given
+    body = "{""data"":{""attributes"":{""flags"":{""my-flag"":{""allocationKey"":""alloc"",""variationKey"":""on"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true,""serialId"":7}}}}}"
+
+    ' When
+    response = datadogroku_flagsParseResponse(body)
+
+    ' Then
+    Assert.that(response).isNotInvalid()
+    assignment = response.flags["my-flag"]
+    Assert.that(assignment).isNotInvalid()
+    Assert.that(assignment.allocationKey).isEqualTo("alloc")
+    Assert.that(assignment.variationKey).isEqualTo("on")
+    Assert.that(assignment.variationType).isEqualTo("boolean")
+    Assert.that(assignment.variationValue).isTrue()
+    Assert.that(assignment.reason).isEqualTo("TARGETING_MATCH")
+    Assert.that(assignment.doLog).isTrue()
+    Assert.that(assignment.serialId).isEqualTo(7)
+    Assert.that(assignment.parseError).isFalse()
+    Assert.that(response.observeFullEvaluationData).isFalse()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a response with malformed and unsupported entries
+'  When: parsing it
+'  Then: malformed entries are skipped, unsupported ones are kept as parse errors, siblings are kept
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponseWithBadEntries_ThenSkipThemOneByOne() as string
+    ' Given
+    body = "{""data"":{""attributes"":{""flags"":{""good"":{""variationKey"":""a"",""variationType"":""string"",""variationValue"":""x"",""reason"":""STATIC"",""doLog"":false},""not-an-object"":42,""no-type"":{""variationValue"":1},""unsupported"":{""variationType"":""date"",""variationValue"":""2026""},""wrong-value"":{""variationType"":""integer"",""variationValue"":""1""}}}}}"
+
+    ' When
+    response = datadogroku_flagsParseResponse(body)
+
+    ' Then
+    Assert.that(response.flags).hasSize(3)
+    Assert.that(response.flags["good"].parseError).isFalse()
+    Assert.that(response.flags["unsupported"].parseError).isTrue()
+    Assert.that(response.flags["wrong-value"].parseError).isTrue()
+    Assert.that(response.flags["not-an-object"]).isInvalid()
+    Assert.that(response.flags["no-type"]).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: an assignment with valid and invalid split features
+'  When: parsing it
+'  Then: only valid features are kept, the first one wins on a repeated key
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponseWithFeatures_ThenKeepValidFeatures() as string
+    ' Given
+    raw = {
+        variationType: "boolean",
+        variationValue: true,
+        features: [
+            { key: "price", value: 9.99, destinations: ["EXPOSURE", "EVALUATION"] },
+            { key: "price", value: 1, destinations: ["HOOK"] },
+            { key: "", value: 1, destinations: ["HOOK"] },
+            { key: "nested", value: { a: 1 }, destinations: ["HOOK"] },
+            { key: "nowhere", value: "x", destinations: [] },
+            { key: "tier", value: "gold", destinations: ["HOOK", "UNKNOWN"] }
+        ]
+    }
+
+    ' When
+    assignment = datadogroku_flagsParseAssignment(raw)
+    exposure = datadogroku_flagsFeaturesForDestination(assignment.features, "EXPOSURE")
+    hook = datadogroku_flagsFeaturesForDestination(assignment.features, "HOOK")
+
+    ' Then
+    Assert.that(assignment.features).hasSize(2)
+    Assert.that(exposure).hasSize(1)
+    Assert.that(exposure["price"]).isCloseTo(9.99)
+    Assert.that(hook).hasSize(1)
+    Assert.that(hook["tier"]).isEqualTo("gold")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: responses that are not precompute responses
+'  When: parsing them
+'  Then: invalid is returned
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseInvalidResponse_ThenReturnInvalid() as string
+    Assert.that(datadogroku_flagsParseResponse("")).isInvalid()
+    Assert.that(datadogroku_flagsParseResponse("not json")).isInvalid()
+    Assert.that(datadogroku_flagsParseResponse("[]")).isInvalid()
+    Assert.that(datadogroku_flagsParseResponse("{""data"":{}}")).isInvalid()
+    Assert.that(datadogroku_flagsParseResponse("{""data"":{""attributes"":{""flags"":[]}}}")).isInvalid()
+    Assert.that(datadogroku_flagsParseResponse("{""data"":{""attributes"":{""flags"":{}}}}")).isNotInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a response with obfuscated flag keys
+'  When: parsing it
+'  Then: the response is rejected, as obfuscation is not supported
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseObfuscatedResponse_ThenReturnInvalid() as string
+    body = "{""data"":{""attributes"":{""obfuscated"":true,""obfuscation"":{""scheme"":""flag-key-sha256-v1"",""salt"":""00""},""flags"":{}}}}"
+    Assert.that(datadogroku_flagsParseResponse(body)).isInvalid()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a response that allows full evaluation data
+'  When: parsing it
+'  Then: the consent is kept
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponseWithObserveFullEvaluationData_ThenKeepConsent() as string
+    body = "{""data"":{""attributes"":{""observeFullEvaluationData"":true,""flags"":{}}}}"
+    wrongType = "{""data"":{""attributes"":{""observeFullEvaluationData"":""true"",""flags"":{}}}}"
+    Assert.that(datadogroku_flagsParseResponse(body).observeFullEvaluationData).isTrue()
+    Assert.that(datadogroku_flagsParseResponse(wrongType).observeFullEvaluationData).isFalse()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: 401 responses with and without a typed error
+'  When: checking for an authorization failure
+'  Then: only the typed ASSIGNMENT_AUTHORIZATION_FAILED error is one
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenCheckAuthorizationFailure_ThenRequireTypedError() as string
+    typed = "{""errors"":[{""status"":""401"",""code"":""ASSIGNMENT_AUTHORIZATION_FAILED""}]}"
+    Assert.that(datadogroku_flagsIsAuthorizationFailure(401, typed)).isTrue()
+    Assert.that(datadogroku_flagsIsAuthorizationFailure(403, typed)).isFalse()
+    Assert.that(datadogroku_flagsIsAuthorizationFailure(401, "{""errors"":[{""code"":""OTHER""}]}")).isFalse()
+    Assert.that(datadogroku_flagsIsAuthorizationFailure(401, "Unauthorized")).isFalse()
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: two associative arrays with the same content in a different order
+'  When: serializing them with flagsSortedJson
+'  Then: both give the same string
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenSortedJson_ThenKeysAreSorted() as string
+    left = { b: 1, a: { d: [true, invalid], c: "x" } }
+    right = { a: { c: "x", d: [true, invalid] }, b: 1 }
+    Assert.that(datadogroku_flagsSortedJson(left)).isEqualTo(datadogroku_flagsSortedJson(right))
+    Assert.that(datadogroku_flagsSortedJson(invalid)).isEqualTo("null")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: attributes, flags and features named like associative array methods
+'  When: normalizing, parsing, serializing and aggregating them
+'  Then: nothing crashes (a key such as "count" hides the count() method)
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenKeysAreMethodNames_ThenDoNotCrash() as string
+    ' Given
+    attributes = { count: 3, keys: "k", clear: true, DoesExist: 1, delete: "d", append: 2 }
+    body = "{""data"":{""attributes"":{""observeFullEvaluationData"":true,""flags"":{""count"":{""allocationKey"":""a"",""variationKey"":""v"",""variationType"":""boolean"",""variationValue"":true,""reason"":""SPLIT"",""doLog"":true,""features"":[{""key"":""count"",""value"":1,""destinations"":[""EXPOSURE"",""EVALUATION""]}]}}}}}"
+
+    ' When
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "count", attributes: attributes })
+    response = datadogroku_flagsParseResponse(body)
+    assignment = response.flags["count"]
+    json = datadogroku_flagsSortedJson(context.attributes)
+    exposure = datadogroku_flagsBuildExposureEvent("count", assignment, context, 1)
+    aggregator = datadogroku_flagsAggregatorCreate()
+    datadogroku_flagsAggregatorRecord(aggregator, "count", assignment, context, invalid, true, 1)
+    rows = datadogroku_flagsAggregatorDrain(aggregator)
+
+    ' Then
+    Assert.that(datadogroku_flagsAaCount(context.attributes)).isEqualTo(6)
+    Assert.that(json).hasSubstring("""count"":3")
+    Assert.that(exposure.features["count"]).isEqualTo(1)
+    Assert.that(rows).hasSize(1)
+    Assert.that(rows[0].context.evaluation["keys"]).isEqualTo("k")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a response with dependent-flag fields (flagEvaluationErrors, dependencyEvaluations)
+'  When: parsing and evaluating it
+'  Then: like the iOS and Android clients, the fields are ignored: the root flag
+'        evaluates normally and the failed flag is not found
+'----------------------------------------------------------------
+function FlagsPrecomputeTest__WhenParseResponseWithDependentFields_ThenIgnoreThem() as string
+    ' Given
+    body = "{""data"":{""attributes"":{""flags"":{""root-flag"":{""allocationKey"":""a"",""variationKey"":""root-variant"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true,""dependencyEvaluations"":[{""flagKey"":""leaf"",""isPresentInAssignment"":true}]}},""flagEvaluationErrors"":{""failed-flag"":{""reason"":""ERROR"",""errorCode"":""GENERAL""}}}}}"
+
+    ' When
+    response = datadogroku_flagsParseResponse(body)
+    snapshot = { flags: response.flags, context: { targetingKey: "u", attributes: {} }, requestDate: 0, cached: false, errorCode: invalid }
+    root = datadogroku_flagsEvaluate(snapshot, "root-flag", "boolean", false, 1, invalid, invalid)
+    failed = datadogroku_flagsEvaluate(snapshot, "failed-flag", "boolean", false, 1, invalid, invalid)
+
+    ' Then
+    Assert.that(response.flags).hasSize(1)
+    Assert.that(root.value).isTrue()
+    Assert.that(root.variant).isEqualTo("root-variant")
+    Assert.that(root.errorCode).isInvalid()
+    Assert.that(failed.errorCode).isEqualTo("FLAG_NOT_FOUND")
+    return ""
+end function
