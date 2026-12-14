@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<component name="FlagsClient" extends="Node" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://devtools.web.roku.com/schema/RokuSceneGraph.xsd">
+    <interface>
+        <field id="state" type="string" value="notReady" />
+        <field id="providerEvent" type="assocarray" alwaysNotify="true" />
+        <field id="contextResult" type="assocarray" alwaysNotify="true" />
+        <field id="agent" type="node" />
+        <function name="setEvaluationContext" />
+        <function name="getBooleanValue" />
+        <function name="getStringValue" />
+        <function name="getIntegerValue" />
+        <function name="getDoubleValue" />
+        <function name="getObjectValue" />
+        <function name="getBooleanDetails" />
+        <function name="getStringDetails" />
+        <function name="getIntegerDetails" />
+        <function name="getDoubleDetails" />
+        <function name="getObjectDetails" />
+        <function name="setup" />
+        <function name="flush" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/flags/FlagsClient.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsProvider.brs" />
+    <script type="text/brightscript" uri="pkg:/source/timeUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/source/internalLogger.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsStore.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsPrecompute.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsConfiguration.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsEvaluationTelemetry.brs" />
+    <script type="text/brightscript" uri="pkg:/source/fileUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsExposures.brs" />
+    <script type="text/brightscript" uri="pkg:/source/flags/flagsEvaluation.brs" />
+    <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
+</component>
