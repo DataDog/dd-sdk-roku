@@ -75,9 +75,6 @@ sub handleEvent(event as object, writer as object)
             end if
         end function)(event)
     if (event.eventType = "stopView" and (m.top.viewUrl <> event.viewUrl or m.stopped))
-        if (event.suppressActiveAction = true)
-            discardActiveAction()
-        end if
         stopView(event.viewName, event.viewUrl, context, writer)
         return
     end if
@@ -317,15 +314,14 @@ sub addAction(action as object, context as object, writer as object)
     end if
     if (action.type = "custom")
         sendCustomAction(action.target, context, writer)
-        m.actionCount++
     else if (m.top.activeAction = invalid)
         m.top.activeAction = CreateObject("roSGNode", "RumActionScope")
         m.top.activeAction.target = action.target
         m.top.activeAction.actionType = action.type
         m.top.activeAction.parentScope = m.top
         m.top.activeAction.context = context
-        m.actionCount++
     end if
+    m.actionCount++
 end sub
 
 ' ----------------------------------------------------------------
