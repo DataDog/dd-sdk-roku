@@ -9,7 +9,7 @@ Guidance for AI coding agents working in the Datadog SDK for Roku (`dd-sdk-roku`
 - Read [README.md](README.md) for the public API and [CONTRIBUTING.md](CONTRIBUTING.md) for human setup.
 - The SDK is written in [BrighterScript](https://github.com/rokucommunity/brighterscript) (`.bs`) and compiled to BrightScript (`.brs`) by `bsc`.
 - **Edit and review only `.bs` sources** (plus the `.xml` component interface files next to them). The `.brs` files under `dist/` are generated. See [Checked-in Generated Files](#checked-in-generated-files).
-- **You cannot run the unit tests or the sample app.** They only run on a real Roku device. See [Testing](#testing).
+- **You can run the Rooibos unit tests** (`npm run test:rooibos`) in the brs-node simulator. **You cannot run the UTF unit tests or the sample app.** They only run on a real Roku device. See [Testing](#testing).
 - When reviewing, look for thread rendezvous costs. See [Reviewing for Rendezvous](#reviewing-for-rendezvous).
 
 ## Module Map
@@ -24,6 +24,7 @@ Guidance for AI coding agents working in the Datadog SDK for Roku (`dd-sdk-roku`
 | `dist/` | **Generated** `.brs` and copied `.xml`, published to npm as `datadog-roku` |
 | `test/` | Unit test channel. Tests are `test/source/tests/**/Test__*.bs`; helpers in `test/source/asserts` and `test/source/mock` |
 | `test/source/testFramework/` | Vendored Roku Unit Testing Framework (third-party `.brs`). Do not edit or review |
+| `test-rooibos/` | Rooibos unit test channel, run in brs-node. Tests are `test-rooibos/source/tests/**/*.spec.bs` |
 | `sample/` | Sample channel |
 | `tools/` | Build (`tools/roku`), packaging and release (`tools/repo`), lint config (`tools/lint/bslint.json`), copyright check |
 
@@ -44,6 +45,7 @@ Run `npm ci` first if `node_modules` is missing.
 | `npm run check-dist` | Rebuild `dist/` and fail if it differs from `HEAD` (it runs `git add dist`) | Yes |
 | `./tools/copyright/check_copyright.sh` | Check license headers | Yes |
 | `npm run sca-test` / `npm run sca-sample` | Roku Static Channel Analysis; needs `ROKU_SCA` and Java 21 | Only if configured |
+| `npm run test:rooibos` | Build `library/` and `test-rooibos/`, then run the Rooibos suites headless in brs-node (`tools/roku/rooibos-test.sh`) | Yes |
 | `npm test` / `npm run sample` | Build, upload to `ROKU_DEV_TARGET`, and telnet to port 8085 | **No, never** |
 
 Without a local `node_modules`, `npx --no-install` silently uses a parent directory's tool versions, so run `npm ci` first.
@@ -54,8 +56,9 @@ Without a local `node_modules`, `npx --no-install` silently uses a parent direct
 
 1. Run `npm run lint` and make it pass. Fix spelling in prose first; add a genuine term to `cspell.json` `words` only when needed, keeping the list sorted.
 2. If anything under `library/` changed, run `./tools/roku/build.sh library` and commit the resulting `dist/` changes.
-3. Make sure `git status` is clean and nothing outside your scope changed.
-4. Report honestly: say that device tests were not run.
+3. Run `npm run test:rooibos` and make it pass.
+4. Make sure `git status` is clean and nothing outside your scope changed.
+5. Report honestly: say that device tests were not run.
 
 ## Checked-in Generated Files
 
@@ -102,10 +105,11 @@ Without a local `node_modules`, `npx --no-install` silently uses a parent direct
 
 ## Testing
 
-- **Unit tests and the sample app only run on a real Roku device in developer mode.** No agent can reach one. Do not try to run `npm test`, `npm run sample`, or `tools/roku/install.sh`, and never claim they ran.
-- CI does not run the unit tests either: `test:roku` is manual and needs a device. Tell the user that a human has to run `npm test` on a Roku device.
-- You can still write and update tests under `test/source/tests/` as `Test__*.bs`, using the helpers in `test/source/asserts` and `test/source/mock`.
-- **Register new tests.** Tests are not discovered by file name. `import` a new test file in `test/components/TestRunner.bs` and add its `TestSuite__<Name>` function to `Runner.SetFunctions([...])`, otherwise it never runs.
+- **Rooibos tests** (`test-rooibos/`) run in the brs-node simulator, locally with `npm run test:rooibos` and in the CI `test:rooibos` job. Write new tests there, as `*.spec.bs` files under `test-rooibos/source/tests/`. Rooibos finds them by the `@suite` annotation, so they need no registration. brs-node is not a device: in a test, `sleep()` also stops the render thread, so wait for a `Task` with a loop that reads the field and calls `wait()`.
+- **UTF unit tests and the sample app only run on a real Roku device in developer mode.** No agent can reach one. Do not try to run `npm test`, `npm run sample`, or `tools/roku/install.sh`, and never claim they ran.
+- CI does not run the UTF unit tests: `test:roku` is manual and needs a device. Tell the user that a human has to run `npm test` on a Roku device.
+- You can still write and update UTF tests under `test/source/tests/` as `Test__*.bs`, using the helpers in `test/source/asserts` and `test/source/mock`.
+- **Register new UTF tests.** Tests are not discovered by file name. `import` a new test file in `test/components/TestRunner.bs` and add its `TestSuite__<Name>` function to `Runner.SetFunctions([...])`, otherwise it never runs.
 - **Tests run on `dist/`.** The test and sample channels use the built `dist/`, which ropm copies into their `roku_modules/datadogroku` (`test/package.json` depends on `"datadog-roku": "../"`, and the root `ropm.packageRootDir` is `dist`). Library changes need a rebuilt `dist/` before tests see them; `npm run lint` does that, and also checks that the test channel compiles. The regular test and sample builds filter diagnostics under `roku_modules`, so errors in the installed SDK copy (such as `BS1001: Cannot find name 'datadogroku_…'`) only show up in the `test/bsconfig.validate.json` step of `npm run lint`. Fix the cause in `library/` or the toolchain; don't add a `roku_modules` filter to that config.
 
 ## Sample App Config
