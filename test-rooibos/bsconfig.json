@@ -4,6 +4,7 @@
     "files": [
         "source/**/*.*",
         "components/**/*.*",
+        "fixtures/**/*.*",
         "manifest"
     ],
     "plugins": [
