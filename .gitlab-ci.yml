@@ -122,6 +122,21 @@ analysis:check-dist:
 # TESTS
 ########################################################################################################################
 
+test:rooibos:
+  extends:
+    - .node-configuration
+  stage: test
+  timeout: 30m
+  script:
+    - npm run test:rooibos
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - test-rooibos/out/test-rooibos.log
+    reports:
+      junit: test-rooibos/out/test-rooibos-junit.xml
+
 test:roku:
 # disabled for now as we need a device in CI to run the tests :/
   when: manual
