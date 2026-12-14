@@ -1,0 +1,6 @@
+# Unit test channel for the Rooibos suites. It runs headless in brs-node (see tools/roku/rooibos-test.sh).
+title=Datadog Rooibos tests
+major_version=1
+minor_version=0
+build_version=0
+ui_resolutions=fhd

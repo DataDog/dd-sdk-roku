@@ -1,0 +1,63 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("timeUtils")
+    class TimeUtilsTests extends rooibos.BaseTestSuite
+
+        '----------------------------------------------------------------
+        @describe("getTimestamp")
+        '----------------------------------------------------------------
+
+        @it("returns the current time in milliseconds")
+        sub _()
+            result = datadogroku_getTimestamp()
+
+            ' 2025-01-01 and 2028-01-01, in milliseconds
+            m.assertTrue(result > 1735686000000& and result < 1830294000000&)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("unit conversions")
+        '----------------------------------------------------------------
+
+        @it("converts nanoseconds to milliseconds")
+        @params(4815162342&, 4815&)
+        @params(1000000&, 1&)
+        @params(756491&, 0&)
+        @params(0&, 0&)
+        sub _(nanos as longinteger, expected as longinteger)
+            m.assertEqual(datadogroku_nanosToMillis(nanos), expected)
+        end sub
+
+        @it("converts milliseconds to nanoseconds")
+        @params(4815&, 4815000000&)
+        @params(1&, 1000000&)
+        @params(0&, 0&)
+        sub _(millis as longinteger, expected as longinteger)
+            m.assertEqual(datadogroku_millisToNanos(millis), expected)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("isTimestamp")
+        '----------------------------------------------------------------
+
+        @it("accepts numeric values")
+        @params(42)
+        @params(1735686000000&)
+        @params(4.2#)
+        sub _(value as dynamic)
+            m.assertTrue(datadogroku_isTimestamp(value))
+        end sub
+
+        @it("rejects other values")
+        @params(invalid)
+        @params("42")
+        @params(true)
+        @params({})
+        sub _(value as dynamic)
+            m.assertFalse(datadogroku_isTimestamp(value))
+        end sub
+    end class
+end namespace

@@ -1,0 +1,29 @@
+{
+    "comment": "BrighterScript config for the Rooibos unit test channel",
+    "rootDir": ".",
+    "files": [
+        "source/**/*.*",
+        "components/**/*.*",
+        "manifest"
+    ],
+    "plugins": [
+        "rooibos-roku",
+        "@rokucommunity/bslint"
+    ],
+    "rooibos": {
+        "catchCrashes": true,
+        "colorizeOutput": false,
+        "failFast": false,
+        "keepAppOpen": false,
+        "sendHomeOnFinish": true,
+        "reporters": ["console", "junit"]
+    },
+    "createPackage": true,
+    "outFile": "out/test-rooibos.zip",
+    "retainStagingDir": true,
+    "diagnosticFilters": [
+        "components/roku_modules/**/*.*",
+        "source/roku_modules/**/*.*"
+    ],
+    "lintConfig": "tools/lint/bslint.json"
+}
