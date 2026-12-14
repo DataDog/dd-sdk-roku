@@ -20,6 +20,8 @@ Guidance for AI coding agents working in the Datadog SDK for Roku (`dd-sdk-roku`
 | `library/components/core/` | `WriterTask`, `MultiTrackUploaderTask` (Task nodes), `NetworkClient` (Node) |
 | `library/components/rum/` | `RumAgent`, `RumCrashReporterTask` (Task nodes), `RumScope` and its subclasses, `RumTelemetryScope` (Nodes) |
 | `library/components/logs/` | `LogsAgent` (Node) |
+| `library/components/flags/` | `FlagsClient` (Node, client layer), `FlagsAgent` and `FlagsFetcherTask` (Task nodes, provider layer) |
+| `library/source/flags/` | Feature flags entry point (`datadogFlags.bs`, `initializeFlags`) and pure flags logic (parsing, evaluation, exposures, evaluation telemetry, cache) |
 | `library/globals.md` | Global node fields used by the SDK |
 | `dist/` | **Generated** `.brs` and copied `.xml`, published to npm as `datadog-roku` |
 | `test/` | Unit test channel. Tests are `test/source/tests/**/Test__*.bs`; helpers in `test/source/asserts` and `test/source/mock` |
@@ -105,6 +107,7 @@ Without a local `node_modules`, `npx --no-install` silently uses a parent direct
 
 ## Testing
 
+- **Feature flags tests** are Rooibos suites under `test-rooibos/source/tests/flags/`, with mocks in `test-rooibos/components/flags/`. They also run the shared fixtures of `DataDog/ffe-system-test-data`: run `python3 ci/sync-feature-flags-precomputed-fixtures.py` before `npm run test:rooibos`.
 - **Rooibos tests** (`test-rooibos/`) run in the brs-node simulator, locally with `npm run test:rooibos` and in the CI `test:rooibos` job. Write new tests there, as `*.spec.bs` files under `test-rooibos/source/tests/`. Rooibos finds them by the `@suite` annotation, so they need no registration. brs-node is not a device: in a test, `sleep()` also stops the render thread, so wait for a `Task` with a loop that reads the field and calls `wait()`.
 - **UTF unit tests and the sample app only run on a real Roku device in developer mode.** No agent can reach one. Do not try to run `npm test`, `npm run sample`, or `tools/roku/install.sh`, and never claim they ran.
 - CI does not run the UTF unit tests: `test:roku` is manual and needs a device. Tell the user that a human has to run `npm test` on a Roku device.
