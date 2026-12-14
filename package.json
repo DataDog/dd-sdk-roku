@@ -47,7 +47,9 @@
   "devDependencies": {
     "@rokucommunity/bslint": "0.8.47",
     "brighterscript": "0.69.13",
+    "brs-node": "2.7.3",
     "cspell": "10.4.0",
+    "rooibos-roku": "5.17.0",
     "ropm": "0.11.11"
   }
 }
