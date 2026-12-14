@@ -22,7 +22,8 @@ sub RunUserInterface(args as dynamic)
         datadogSite: credentials.site,
         mirrorUrl: credentials.mirrorUrl,
         launchContentId: args.contentId,
-        launchMediaType: args.mediaType
+        launchMediaType: args.mediaType,
+        sampleFlagKeys: credentials.flagKeys ?? {}
     })
 
     ' Create Scene
@@ -50,6 +51,14 @@ sub RunUserInterface(args as dynamic)
             "EXIT_USER_KILL",
             "EXIT_USER_NAV"
         ]
+    }, globalNode)
+    datadogroku_initializeFlags({
+        clientToken: credentials.datadogClientToken,
+        site: credentials.site,
+        env: credentials.flagsEnv ?? "prod",
+        service: "com.datadog.roku.sample",
+        evaluationFlushInterval: 10,
+        staleAfter: 3600
     }, globalNode)
     globalNode.setField("datadogUserInfo", { id: "42", name: "Abcd Efg", email: "abcd.efg@example.com" })
     globalNode.setField("datadogContext", { channel: "roku sample channel" })
