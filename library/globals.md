@@ -4,3 +4,4 @@ datadogUserInfo
 datadogContext
 datadogRumContext
 datadogUploader
+datadogFlagsClient
