@@ -21,8 +21,41 @@ timeout_seconds="${ROOIBOS_TIMEOUT_SECONDS:-600}"
 
 export BRS_NO_UPDATE_CHECK=1
 
+# Runs a command and stops it after $1 seconds, with exit code 124 like GNU timeout.
+# macOS does not have GNU timeout, so without it a watchdog stops the command.
+run_with_timeout() {
+    local seconds="$1"
+    shift
+    if command -v timeout > /dev/null; then
+        timeout "$seconds" "$@"
+        return
+    fi
+    local marker
+    marker="$(mktemp)"
+    rm -f "$marker"
+    # With job control, the command gets its own process group, so the watchdog
+    # can also stop the node process that npx starts.
+    set -m
+    "$@" &
+    local pid=$!
+    (sleep "$seconds"; touch "$marker"; kill -TERM -- "-$pid") > /dev/null 2>&1 &
+    local watchdog=$!
+    set +m
+    # The command is not in the foreground process group, so Ctrl-C does not reach it.
+    trap 'kill -TERM -- "-$pid" "-$watchdog" 2> /dev/null; exit 130' INT TERM
+    wait "$pid"
+    local code=$?
+    kill -TERM -- "-$watchdog" 2> /dev/null
+    wait "$watchdog" 2> /dev/null
+    if [ -e "$marker" ]; then
+        rm -f "$marker"
+        return 124
+    fi
+    return $code
+}
+
 echo "---- Running $package in brs-node (version ‘$(npx --no-install brs-cli --version)’)"
-timeout "$timeout_seconds" npx --no-install brs-cli --colors 0 "$package" 2>&1 | tee "$log"
+run_with_timeout "$timeout_seconds" npx --no-install brs-cli --colors 0 "$package" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 
 awk '/^<\?xml/ { found = 1 } found { print } found && /<\/testsuites>/ { exit }' "$log" > "$junit"
