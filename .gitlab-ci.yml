@@ -130,11 +130,20 @@ test:rooibos:
   script:
     - python3 ci/sync-feature-flags-precomputed-fixtures.py
     - npm run test:rooibos
+  after_script:
+    # Sends the JUnit report to Datadog Test Optimization. The upload is
+    # skipped when the job cannot read the API key from SSM.
+    - set +x
+    - export DATADOG_API_KEY=$(aws ssm get-parameter --region us-east-1 --name ci.$REPO.datadog_api_key --with-decryption --query "Parameter.Value" --out text 2>/dev/null || true)
+    - if [ -z "$DATADOG_API_KEY" ]; then echo "Skip the JUnit upload to Datadog because ci.$REPO.datadog_api_key is not available"; exit 0; fi
+    - if [ ! -s test-rooibos/out/test-rooibos-junit.xml ]; then echo "Skip the JUnit upload to Datadog because there is no JUnit report"; exit 0; fi
+    - npx --yes @datadog/datadog-ci@5.29.0 junit upload --service $DD_SERVICE --env $DD_ENV_TESTS --tags ci.job.name:test-rooibos test-rooibos/out/test-rooibos-junit.xml || echo "The JUnit upload to Datadog failed"
   artifacts:
     when: always
     expire_in: 1 week
     paths:
       - test-rooibos/out/test-rooibos.log
+      - test-rooibos/out/test-rooibos-junit.xml
     reports:
       junit: test-rooibos/out/test-rooibos-junit.xml
 

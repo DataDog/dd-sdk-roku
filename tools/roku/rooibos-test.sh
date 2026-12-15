@@ -8,7 +8,8 @@
 # Runs a Rooibos test package headless in brs-node (no Roku device).
 # brs-cli exits with 0 when the tests fail, so the result comes from the
 # "[Rooibos Result]" line that Rooibos prints at the end of the run.
-# Writes <package>.log and, when Rooibos prints one, <package>-junit.xml.
+# Writes <package>.log and, when Rooibos prints one, <package>-junit.xml,
+# and prints a summary of the results at the end.
 
 set -uo pipefail
 
@@ -27,6 +28,25 @@ awk '/^<\?xml/ { found = 1 } found { print } found && /<\/testsuites>/ { exit }'
 if [ ! -s "$junit" ]; then
     rm -f "$junit"
 fi
+
+print_summary() {
+    echo "---- Rooibos summary"
+    if [ -s "$junit" ]; then
+        grep -o '<testsuite name="[^"]*" tests="[0-9]*" failures="[0-9]*" skipped="[0-9]*"' "$junit" |
+            sed -E 's/<testsuite name="([^"]*)" tests="([0-9]*)" failures="([0-9]*)" skipped="([0-9]*)"/\1 \2 \3 \4/' |
+            awk 'BEGIN { printf "%-40s %6s %6s %8s\n", "Suite", "Tests", "Failed", "Skipped" }
+                 { printf "%-40s %6s %6s %8s\n", $1, $2, $3, $4 }'
+    fi
+    sed -n -E 's/^ *(Total|Passed|Crashed|Failed|Ignored|Time): (.*)$/\1: \2/p' "$log"
+    if [ -s "$junit" ] && grep -q '<failure' "$junit"; then
+        echo "Failed tests:"
+        grep -o '<testcase name="[^"]*"[^>]*classname="[^"]*"><failure message="[^"]*"' "$junit" |
+            sed -E 's/<testcase name="([^"]*)".*file="[^"]*\/([^"\/]*)" classname="[^"]*"><failure message="([^"]*)"/  \2 \1: \3/' |
+            sed -e 's/&quot;/"/g' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
+    fi
+}
+
+print_summary
 
 if (( status == 124 )); then
     echo "✘ The tests did not finish in ${timeout_seconds}s"
