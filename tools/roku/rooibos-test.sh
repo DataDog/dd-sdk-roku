@@ -16,6 +16,7 @@ set -uo pipefail
 package="$1"
 log="${package%.zip}.log"
 junit="${package%.zip}-junit.xml"
+sources="$(dirname "$(dirname "$package")")/source"
 timeout_seconds="${ROOIBOS_TIMEOUT_SECONDS:-600}"
 
 export BRS_NO_UPDATE_CHECK=1
@@ -38,10 +39,10 @@ print_summary() {
                  { printf "%-40s %6s %6s %8s\n", $1, $2, $3, $4 }'
     fi
     sed -n -E 's/^ *(Total|Passed|Crashed|Failed|Ignored|Time): (.*)$/\1: \2/p' "$log"
-    if [ -s "$junit" ] && grep -q '<failure' "$junit"; then
+    if [ -s "$junit" ] && grep -qE '<(failure|error) ' "$junit"; then
         echo "Failed tests:"
-        grep -o '<testcase name="[^"]*"[^>]*classname="[^"]*"><failure message="[^"]*"' "$junit" |
-            sed -E 's/<testcase name="([^"]*)".*file="[^"]*\/([^"\/]*)" classname="[^"]*"><failure message="([^"]*)"/  \2 \1: \3/' |
+        grep -oE '<testcase name="[^"]*"[^>]*classname="[^"]*"><(failure|error) message="[^"]*"' "$junit" |
+            sed -E 's/<testcase name="([^"]*)".*file="[^"]*\/([^"\/]*)" classname="[^"]*"><(failure|error) message="([^"]*)"/  \2 \1: \4/' |
             sed -e 's/&quot;/"/g' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
     fi
 }
@@ -54,6 +55,12 @@ if (( status == 124 )); then
 elif (( status > 0 )); then
     echo "✘ brs-cli exited with code $status"
     exit $status
+elif grep -rnE '^[[:space:]]*@only' "$sources"; then
+    echo "✘ Remove @only: it skips the other tests"
+    exit 1
+elif ! grep -qE '^ *Total: [1-9]' "$log"; then
+    echo "✘ No Rooibos test ran"
+    exit 1
 elif grep -q '^\[Rooibos Result\]: PASS' "$log"; then
     echo "✔ All Rooibos tests passed"
     exit 0
