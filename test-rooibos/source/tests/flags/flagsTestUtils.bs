@@ -1,0 +1,40 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' ----------------------------------------------------------------
+' @param length (integer) the length of the string
+' @return (string) a random string of lowercase letters and digits
+' ----------------------------------------------------------------
+function flagsTestString(length as integer) as string
+    chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+    result = ""
+    for i = 1 to length
+        result = result + chars.Mid(Rnd(chars.Len()) - 1, 1)
+    end for
+    return result
+end function
+
+' ----------------------------------------------------------------
+' Waits until a Task node has handled the fields set by the test.
+' In brs-node, the test thread is also the render thread: sleep()
+' would stop the Task's field updates too. So the test waits on a
+' port instead, which lets the render thread run.
+' First waits for one event on the port, then waits until no event
+' arrives for quietMs.
+' @param port (object) a port that observes the Task's output fields
+' @param firstTimeoutMs (integer) the maximum wait for the first event
+' @param quietMs (integer) the wait without events that ends the wait
+' @return (integer) the number of events received
+' ----------------------------------------------------------------
+function flagsTestSettle(port as object, firstTimeoutMs = 3000 as integer, quietMs = 100 as integer) as integer
+    count = 0
+    if (wait(firstTimeoutMs, port) = invalid)
+        return count
+    end if
+    count = 1
+    while (wait(quietMs, port) <> invalid)
+        count = count + 1
+    end while
+    return count
+end function
