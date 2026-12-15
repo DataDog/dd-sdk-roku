@@ -14,7 +14,7 @@ fi
 cwd=`pwd`
 
 rootdir=`git rev-parse --show-toplevel`
-subdirs=("library" "test" "sample")
+subdirs=("library" "test" "test-rooibos" "sample")
 
 # Upgrade the version in the hardcoded value in the lib
 hardcoded="library/source/datadogSdk.bs"
