@@ -1,0 +1,139 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("FlagsEvaluationTelemetry")
+    class FlagsEvaluationTelemetryTests extends rooibos.BaseTestSuite
+
+        @describe("FlagsEvaluationTelemetry")
+
+        @it("WhenSameEvaluationTwice_ThenAggregateIntoOneRow")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            assignment = FlagsEvaluationTelemetryTest__assignment("on")
+            context = FlagsEvaluationTelemetryTest__context()
+
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", assignment, context, invalid, false, 1000)
+            count = datadogroku_flagsAggregatorRecord(aggregator, "my-flag", assignment, context, invalid, false, 3000)
+            rows = datadogroku_flagsAggregatorDrain(aggregator)
+
+            m.assertEqual(count, 1)
+            m.assertArrayCount(rows, 1)
+            row = ParseJson(FormatJson(rows[0]))
+            m.assertEqual(row.flag.key, "my-flag")
+            m.assertEqual(row.evaluation_count, 2)
+            m.assertEqual(row.first_evaluation, 1000)
+            m.assertEqual(row.last_evaluation, 3000)
+            m.assertEqual(row.timestamp, 1000)
+            m.assertEqual(row.variant.key, "on")
+            m.assertEqual(row.allocation.key, "alloc")
+            m.assertEqual(row.features.price, 2)
+            m.assertInvalid(row.runtime_default_used)
+            m.assertInvalid(row.error)
+        end sub
+
+        @it("WhenDifferentVariants_ThenSeparateRows")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            context = FlagsEvaluationTelemetryTest__context()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("on"), context, invalid, false, 1000)
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("off"), context, invalid, false, 1000)
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("off"), FlagsEvaluationTelemetryTest__context("user-2"), invalid, false, 1000)
+            m.assertArrayCount(datadogroku_flagsAggregatorDrain(aggregator), 3)
+        end sub
+
+        @it("WhenEvaluationFails_ThenRecordErrorRow")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "missing", invalid, FlagsEvaluationTelemetryTest__context(), "FLAG_NOT_FOUND", false, 1000)
+            row = datadogroku_flagsAggregatorDrain(aggregator)[0]
+            m.assertEqual(row.error.message, "FLAG_NOT_FOUND")
+            m.assertTrue(row.runtime_default_used)
+            m.assertInvalid(row.variant)
+            m.assertInvalid(row.allocation)
+        end sub
+
+        @it("WhenNoContext_ThenOmitTargetingKey")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", invalid, invalid, "PROVIDER_NOT_READY", false, 1000)
+            row = datadogroku_flagsAggregatorDrain(aggregator)[0]
+            m.assertFalse(row.DoesExist("targeting_key"))
+        end sub
+
+        @it("WhenProtected_ThenHashTargetingKeyAndOmitAttributes")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("on"), FlagsEvaluationTelemetryTest__context("abc"), invalid, false, 1000)
+            row = datadogroku_flagsAggregatorDrain(aggregator)[0]
+            ' SHA-256 of "abc"
+            m.assertEqual(row.targeting_key, "sha256_ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            m.assertInvalid(row.context)
+        end sub
+
+        @it("WhenObserveFullEvaluationData_ThenSendRawKeyAndAttributes")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("on"), FlagsEvaluationTelemetryTest__context("abc"), invalid, true, 1000)
+            row = ParseJson(FormatJson(datadogroku_flagsAggregatorDrain(aggregator)[0]))
+            m.assertEqual(row.targeting_key, "abc")
+            m.assertEqual(row.context.evaluation.plan, "pro")
+        end sub
+
+        @it("WhenEmptyTargetingKey_ThenKeepEmpty")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("on"), FlagsEvaluationTelemetryTest__context(""), invalid, false, 1000)
+            row = datadogroku_flagsAggregatorDrain(aggregator)[0]
+            m.assertEqual(row.targeting_key, "")
+        end sub
+
+        @it("WhenDefaultReason_ThenRuntimeDefaultUsed")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", FlagsEvaluationTelemetryTest__assignment("on", "DEFAULT"), FlagsEvaluationTelemetryTest__context(), invalid, false, 1000)
+            row = datadogroku_flagsAggregatorDrain(aggregator)[0]
+            m.assertTrue(row.runtime_default_used)
+            m.assertInvalid(row.variant)
+        end sub
+
+        @it("WhenDrain_ThenClearAggregations")
+        sub _()
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "my-flag", invalid, invalid, "PROVIDER_NOT_READY", false, 1000)
+            m.assertArrayCount(datadogroku_flagsAggregatorDrain(aggregator), 1)
+            m.assertArrayCount(datadogroku_flagsAggregatorDrain(aggregator), 0)
+        end sub
+
+        @it("WhenBuildBatchPrefix_ThenContainContextAndOpenArray")
+        sub _()
+            prefix = datadogroku_flagsEvaluationBatchPrefix("svc", "prod", "1.0", "app-1")
+            batch = ParseJson(prefix + "{""flag"":{""key"":""a""}}" + "]}")
+            m.assertNotInvalid(batch)
+            m.assertEqual(batch.context.service, "svc")
+            m.assertEqual(batch.context.env, "prod")
+            m.assertEqual(batch.context.version, "1.0")
+            m.assertEqual(batch.context.rum.application.id, "app-1")
+            m.assertArrayCount(batch.flagEvaluations, 1)
+            noRum = ParseJson(datadogroku_flagsEvaluationBatchPrefix("svc", "prod", "1.0", "") + "]}")
+            m.assertInvalid(noRum.context.rum)
+        end sub
+    end class
+end namespace
+
+function FlagsEvaluationTelemetryTest__assignment(variationKey as string, reason = "TARGETING_MATCH" as string) as object
+    return datadogroku_flagsParseAssignment({
+        allocationKey: "alloc",
+        variationKey: variationKey,
+        variationType: "boolean",
+        variationValue: true,
+        reason: reason,
+        doLog: true,
+        features: [{ key: "price", value: 2, destinations: ["EVALUATION"] }]
+    })
+end function
+
+function FlagsEvaluationTelemetryTest__context(targetingKey = "user-1" as string) as object
+    return datadogroku_flagsNormalizeContext({ targetingKey: targetingKey, attributes: { plan: "pro" } })
+end function
