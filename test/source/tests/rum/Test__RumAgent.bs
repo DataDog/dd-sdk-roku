@@ -27,6 +27,7 @@ function TestSuite__RumAgent() as object
     this.addTest("WhenReportUserActivity_ThenDelegateToRumScope", RumAgentTest__WhenReportUserActivity_ThenDelegateToRumScope, RumAgentTest__SetUp, RumAgentTest__TearDown)
     this.addTest("WhenReportUserActivityTwiceWithinDelay_ThenThrottleSecond", RumAgentTest__WhenReportUserActivityTwiceWithinDelay_ThenThrottleSecond, RumAgentTest__SetUp, RumAgentTest__TearDown)
     this.addTest("WhenReportUserActivityTwiceAfterDelay_ThenBothDelegated", RumAgentTest__WhenReportUserActivityTwiceAfterDelay_ThenBothDelegated, RumAgentTest__SetUp, RumAgentTest__TearDown)
+    this.addTest("WhenAddFeatureFlagEvaluation_ThenDelegateToRumScope", RumAgentTest__WhenAddFeatureFlagEvaluation_ThenDelegateToRumScope, RumAgentTest__SetUp, RumAgentTest__TearDown)
 
     this.addTest("WhenAddConfigTelemetry_ThenDelegateToTelemetryScope", RumAgentTest__WhenAddConfigTelemetry_ThenDelegateToTelemetryScope, RumAgentTest__SetUp, RumAgentTest__TearDown)
     this.addTest("WhenAddErrorTelemetry_ThenDelegateToTelemetryScope", RumAgentTest__WhenAddErrorTelemetry_ThenDelegateToTelemetryScope, RumAgentTest__SetUp, RumAgentTest__TearDown)
@@ -1107,4 +1108,23 @@ function RumAgentTest__WhenReportUserActivityTwiceAfterDelay_ThenBothDelegated()
     ' Then
     expectedArgs = { event: { eventType: "userActivity" }, writer: m.mockWriter }
     return m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs, 2)
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent
+'  When: adding a feature flag evaluation
+'  Then: the event is delegated to the RUM scope
+'----------------------------------------------------------------
+function RumAgentTest__WhenAddFeatureFlagEvaluation_ThenDelegateToRumScope() as string
+    ' Given
+    fakeFlagKey = IG_GetString(16)
+    fakeVariant = IG_GetString(8)
+
+    ' When
+    m.testedNode@.addFeatureFlagEvaluation(fakeFlagKey, fakeVariant)
+    sleep(30)
+
+    ' Then
+    expectedArgs = { event: { eventType: "addFeatureFlagEvaluation", name: fakeFlagKey, value: fakeVariant }, writer: m.mockWriter }
+    return m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs)
 end function
