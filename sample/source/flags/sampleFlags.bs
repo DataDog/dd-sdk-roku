@@ -1,0 +1,12 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' ----------------------------------------------------------------
+' Initializes the feature flags of the sample app
+' Feature flags are not available yet, so this does nothing.
+' @param _credentials (object) the content of credentials.json
+' @param _globalNode (object) the global node
+' ----------------------------------------------------------------
+sub sampleInitializeFlags(_credentials as object, _globalNode as object)
+end sub

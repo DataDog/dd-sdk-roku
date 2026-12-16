@@ -309,6 +309,10 @@ The following code snippet illustrates the `logInfo` function, but all functions
     m.global.datadogLogsAgent.callfunc("logInfo", msg, attributes)
 ```
 
+### Feature Flags
+
+To get and evaluate feature flags, see [Feature Flags](docs/feature-flags/README.md).
+
 ### Troubleshooting
 
 To see internal messages and warnings about how the SDK is behaving,  enable the SDK verbosity to see debug information when you connect to your device with telnet on port `8085`.
