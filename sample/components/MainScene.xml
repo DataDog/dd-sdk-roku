@@ -24,11 +24,15 @@ Copyright 2022-Today Datadog, Inc.
         <Label id="operationsLabel" text="Operations" translation="[1050,50]" color="0xffffff80">
             <Font role="font" size="48" uri="pkg:/fonts/FiraSans-Regular.ttf" />
         </Label>
+        <Label id="flagsLabel" text="Flags" translation="[1350,50]" color="0xffffff80">
+            <Font role="font" size="48" uri="pkg:/fonts/FiraSans-Regular.ttf" />
+        </Label>
 
         <HomeScreen id="homeScreen" />
         <VideoScreen id="videoScreen" />
         <NetworkScreen id="networkScreen" />
         <DebugScreen id="debugScreen" />
         <OperationsScreen id="operationsScreen" />
+        <FlagsScreen id="flagsScreen" />
     </children>
 </component>

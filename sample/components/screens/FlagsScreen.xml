@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 
+Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Copyright 2022-Today Datadog, Inc.
+-->
+<component name="FlagsScreen" extends="Group">
+
+    <children>
+
+        <Label id="messageLabel" text="Feature flags are not available yet" translation="[64,192]" color="0xffffff80">
+            <Font role="font" size="28" uri="pkg:/fonts/FiraCode-Regular.ttf" />
+        </Label>
+    </children>
+
+    <script type="text/brightscript" uri="pkg:/components/screens/FlagsScreen.bs" />
+
+</component>
