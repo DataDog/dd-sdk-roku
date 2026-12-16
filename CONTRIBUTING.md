@@ -56,6 +56,16 @@ The whole project is covered by a set of tests using Roku's official [Unit Testi
 npm test
 ```
 
+New tests use [Rooibos](https://github.com/rokucommunity/rooibos). They are in the `test-rooibos/` channel, as `*.spec.bs` files under `test-rooibos/source/tests/`, and they run without a device in [brs-node](https://github.com/lvcabral/brs-engine), a BrightScript simulator for Node.js. CI runs them in the `test:rooibos` job. To run them on your computer (Node.js 22 or later):
+
+```shell script
+npm run test:rooibos
+```
+
+The command builds `library/` and the test channel, runs the suites, and fails if a test fails or the run does not finish. The full output is in `test-rooibos/out/test-rooibos.log`.
+
+brs-node simulates Roku OS, so it does not behave exactly like a device. For example, it runs the main thread and the render thread as one thread: a test that calls `sleep()` also stops the render thread, and a `Task` node cannot send a field update to that thread until the test continues. To wait for a `Task`, read the field in a loop that calls `wait()`.
+
 ### Running the sample app
 
 A sample app is available to showcase the basic features of the SDK. Before using the sample application, you **must** create a `sample/credentials.json` file matching the `sample/credentials.json.template`.
