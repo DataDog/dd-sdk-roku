@@ -1,0 +1,19 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' ----------------------------------------------------------------
+' Initializes the feature flags of the sample app
+' @param credentials (object) the content of credentials.json
+' @param globalNode (object) the global node
+' ----------------------------------------------------------------
+sub sampleInitializeFlags(credentials as object, globalNode as object)
+    datadogroku_initializeFlags({
+        clientToken: credentials.datadogClientToken,
+        site: credentials.site,
+        env: credentials.flagsEnv ?? "prod",
+        service: "com.datadog.roku.sample",
+        evaluationFlushInterval: 10,
+        staleAfter: 3600
+    }, globalNode)
+end sub
