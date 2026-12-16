@@ -59,8 +59,11 @@ npm test
 New tests use [Rooibos](https://github.com/rokucommunity/rooibos). They are in the `test-rooibos/` channel, as `*.spec.bs` files under `test-rooibos/source/tests/`, and they run without a device in [brs-node](https://github.com/lvcabral/brs-engine), a BrightScript simulator for Node.js. CI runs them in the `test:rooibos` job. To run them on your computer (Node.js 22 or later):
 
 ```shell script
+python3 ci/sync-feature-flags-precomputed-fixtures.py
 npm run test:rooibos
 ```
+
+The first command fetches the shared feature flags fixtures of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) into `test-rooibos/fixtures/flags/precomputed`, at the commit pinned in `ci/feature-flags-precomputed-fixtures.json`. Use `--update` to move the pin.
 
 The command builds `library/` and the test channel, runs the suites, and fails if a test fails or the run does not finish. The full output is in `test-rooibos/out/test-rooibos.log`.
 

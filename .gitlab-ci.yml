@@ -128,6 +128,7 @@ test:rooibos:
   stage: test
   timeout: 30m
   script:
+    - python3 ci/sync-feature-flags-precomputed-fixtures.py
     - npm run test:rooibos
   after_script:
     # Sends the JUnit report to Datadog Test Optimization. The upload is
