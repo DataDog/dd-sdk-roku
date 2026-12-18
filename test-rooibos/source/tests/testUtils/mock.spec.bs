@@ -1,0 +1,154 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("mockInfrastructure")
+    class MockInfrastructureTests extends DatadogBaseTestSuite
+
+        '----------------------------------------------------------------
+        @describe("MockNode")
+        '----------------------------------------------------------------
+
+        @it("reports no interactions before any call and fails after a call")
+        sub _()
+            mockNode = CreateObject("roSGNode", "MockNode")
+            m.assertEqual(mockNode@.assertNoInteractions(), "")
+
+            mockNode@.recordFunctionCall("doWork", { id: 1 })
+            m.assertNotEmpty(mockNode@.assertNoInteractions())
+        end sub
+
+        @it("verifies recorded calls with exact, zero, and at-least counts and consumes matches")
+        sub _()
+            mockNode = CreateObject("roSGNode", "MockNode")
+            nodeArg = CreateObject("roSGNode", "Node")
+
+            mockNode@.recordFunctionCall("send", { name: "alpha", tags: ["a", "b"], nested: { count: 2, ok: true }, target: nodeArg })
+            mockNode@.recordFunctionCall("send", { name: "beta", tags: ["c"], nested: { count: 3, ok: false }, target: nodeArg })
+
+            ' Partial AA matching and nested comparison
+            m.assertEqual(mockNode@.assertFunctionCalled("send", { name: "alpha", tags: ["a", "b"], nested: { count: 2 }, target: nodeArg }, 1), "")
+            ' Consumed call is not matched again
+            m.assertNotEmpty(mockNode@.assertFunctionCalled("send", { name: "alpha" }, 1))
+            ' Remaining unconsumed call matches with negative (at-least) count
+            m.assertEqual(mockNode@.assertFunctionCalled("send", { name: "beta" }, -1), "")
+            ' Zero remaining unconsumed calls
+            m.assertEqual(mockNode@.assertFunctionCalled("send", {}, 0), "")
+        end sub
+
+        @it("reports a descriptive error when params or call counts do not match")
+        sub _()
+            mockNode = CreateObject("roSGNode", "MockNode")
+            mockNode@.recordFunctionCall("send", { name: "actual" })
+
+            mismatchMsg = mockNode@.assertFunctionCalled("send", { name: "expected" }, 1)
+            m.assertMatches(mismatchMsg, "first mismatched param: name")
+
+            wrongCountMsg = mockNode@.assertFunctionCalled("send", {}, 2)
+            m.assertMatches(wrongCountMsg, "Expected exactly 2 call")
+        end sub
+
+        @it("captures matching calls without consuming them and resets cleanly")
+        sub _()
+            mockNode = CreateObject("roSGNode", "MockNode")
+            mockNode@.recordFunctionCall("emit", { kind: "view", value: 1 })
+            mockNode@.recordFunctionCall("emit", { kind: "action", value: 2 })
+            mockNode@.recordFunctionCall("emit", { kind: "view", value: 3 })
+            mockNode@.recordFieldUpdate("status", "ready")
+
+            captured = mockNode@.captureFunctionCalls("emit", { kind: "view" })
+            m.assertArrayCount(captured, 2)
+            m.assertEqual(captured[0].value, 1)
+            m.assertEqual(captured[1].value, 3)
+
+            m.assertEqual(mockNode@.getFieldUpdates("status"), ["ready"])
+
+            mockNode@.reset()
+            m.assertEqual(mockNode@.assertNoInteractions(), "")
+            m.assertEmpty(mockNode@.getFieldUpdates("status"))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("MockNetworkClient")
+        '----------------------------------------------------------------
+
+        @it("records postFromFile calls and returns stubbed or default status code")
+        sub _()
+            client = CreateObject("roSGNode", "MockNetworkClient")
+            m.assertHasSubtype(client, "MockNetworkClient")
+
+            ' Without a matching stub, returns -1
+            defaultStatus = client@.postFromFile("https://example.com", "cachefs:/a", { "Content-Type": "text/plain" })
+            m.assertEqual(defaultStatus, -1)
+
+            client@.stubCall("postFromFile", { url: "https://intake.datadoghq.com" }, 202)
+            stubbedStatus = client@.postFromFile("https://intake.datadoghq.com", "cachefs:/b", {}, "[", "]")
+            m.assertEqual(stubbedStatus, 202)
+
+            m.assertEqual(client@.assertFunctionCalled("postFromFile", { filePath: "cachefs:/b", payloadPrefix: "[", payloadPostfix: "]" }, 1), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("MockRumScope")
+        '----------------------------------------------------------------
+
+        @it("stubs getRumContext and isActive and records handleEvent calls")
+        sub _()
+            scope = CreateObject("roSGNode", "MockRumScope")
+            writer = CreateObject("roSGNode", "MockWriterTask")
+            m.assertHasSubtype(scope, "MockRumScope")
+
+            ' Defaults before stubbing
+            m.assertEqual(scope@.getRumContext(), {})
+            m.assertFalse(scope@.isActive())
+
+            scope@.reset()
+            fakeCtx = { sessionId: "session-1", viewId: "view-1" }
+            scope@.stubCall("getRumContext", {}, fakeCtx)
+            scope@.stubCall("isActive", {}, true)
+
+            m.assertEqual(scope@.getRumContext(), fakeCtx)
+            m.assertTrue(scope@.isActive())
+
+            fakeEvent = { eventType: "startView", viewName: "Home" }
+            scope@.handleEvent(fakeEvent, writer)
+            m.assertEqual(scope@.assertFunctionCalled("handleEvent", { event: fakeEvent, writer: writer }, 1), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("MockUploaderTask")
+        '----------------------------------------------------------------
+
+        @it("merges registerTrack assignments into tracks and ignores invalid registrations")
+        sub _()
+            uploader = CreateObject("roSGNode", "MockUploaderTask")
+            m.assertHasSubtype(uploader, "MockUploaderTask")
+
+            uploader.registerTrack = { id: "rum", info: { trackType: "rum", url: "https://rum.example" } }
+            uploader.registerTrack = { id: "logs", info: { trackType: "logs", url: "https://logs.example" } }
+            uploader.registerTrack = { id: "bad" }
+
+            m.assertAAHasKeys(uploader.tracks, ["rum", "logs"])
+            m.assertAANotHasKey(uploader.tracks, "bad")
+            m.assertEqual(uploader.tracks.rum.url, "https://rum.example")
+            m.assertEqual(uploader.tracks.logs.url, "https://logs.example")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("MockWriterTask")
+        '----------------------------------------------------------------
+
+        @it("records every writeEvent field update in order")
+        sub _()
+            writer = CreateObject("roSGNode", "MockWriterTask")
+            m.assertHasSubtype(writer, "MockWriterTask")
+
+            writer.writeEvent = "event-1"
+            writer.writeEvent = "event-2"
+
+            updates = writer@.getFieldUpdates("writeEvent")
+            m.assertEqual(updates, ["event-1", "event-2"])
+        end sub
+    end class
+end namespace
