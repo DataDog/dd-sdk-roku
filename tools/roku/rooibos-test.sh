@@ -55,7 +55,11 @@ run_with_timeout() {
 }
 
 echo "---- Running $package in brs-node (version ‘$(npx --no-install brs-cli --version)’)"
-run_with_timeout "$timeout_seconds" npx --no-install brs-cli --colors 0 "$package" 2>&1 | tee "$log"
+# cspell:ignore SIGTTOU
+# Redirect stdin from /dev/null: run_with_timeout puts brs-cli in a separate
+# process group, so a TTY stdin causes brs-cli to trigger SIGTTOU when
+# switching to raw mode and suspend indefinitely.
+run_with_timeout "$timeout_seconds" npx --no-install brs-cli --colors 0 "$package" < /dev/null 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 
 awk '/^<\?xml/ { found = 1 } found { print } found && /<\/testsuites>/ { exit }' "$log" > "$junit"

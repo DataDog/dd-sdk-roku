@@ -1,0 +1,205 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' *****************************************************************
+' brs-node-safe waiting and polling helpers for SceneGraph Task tests.
+' In brs-node, sleep() also pauses the render thread; polling with
+' wait(pollIntervalMs, port) yields so Task threads can make progress.
+' *****************************************************************
+
+' ----------------------------------------------------------------
+' Polls a predicate function until it returns true or timeoutMs elapses.
+' @param condition (function) predicate taking (context as dynamic) and returning boolean
+' @param context (dynamic) optional state passed to condition on each check
+' @param timeoutMs (integer) maximum wait time in milliseconds (default 2000)
+' @param pollIntervalMs (integer) wait() step in milliseconds (default 10)
+' @return (boolean) true if condition returned true before timeout, false otherwise
+' ----------------------------------------------------------------
+function waitUntil(condition as dynamic, context = invalid as dynamic, timeoutMs = 2000 as integer, pollIntervalMs = 10 as integer) as boolean
+    if (condition = invalid or GetInterface(condition, "ifFunction") = invalid)
+        return false
+    end if
+
+    stepMs = pollIntervalMs
+    if (stepMs < 1)
+        stepMs = 1
+    end if
+
+    if (condition(context))
+        return true
+    end if
+
+    timer = CreateObject("roTimespan")
+    port = CreateObject("roMessagePort")
+    while (true)
+        remaining = timeoutMs - timer.TotalMilliseconds()
+        if (remaining <= 0)
+            exit while
+        end if
+        waitMs = stepMs
+        if (remaining < waitMs)
+            waitMs = remaining
+        end if
+        wait(waitMs, port)
+        if (condition(context))
+            return true
+        end if
+    end while
+
+    return condition(context)
+end function
+
+' ----------------------------------------------------------------
+' Polls a SceneGraph node field until it equals expectedValue or timeoutMs elapses.
+' @param node (object) the roSGNode to inspect
+' @param fieldName (string) the field name to read
+' @param expectedValue (dynamic) the target field value
+' @param timeoutMs (integer) maximum wait time in milliseconds (default 2000)
+' @param pollIntervalMs (integer) wait() step in milliseconds (default 10)
+' @return (boolean) true if the field matched expectedValue before timeout
+' ----------------------------------------------------------------
+function waitForFieldValue(node as dynamic, fieldName as string, expectedValue as dynamic, timeoutMs = 2000 as integer, pollIntervalMs = 10 as integer) as boolean
+    if (node = invalid)
+        return false
+    end if
+
+    return waitUntil(function(ctx as dynamic) as boolean
+        return __taskWaitValuesEqual(ctx.node[ctx.fieldName], ctx.expectedValue)
+    end function, {
+        node: node,
+        fieldName: fieldName,
+        expectedValue: expectedValue
+    }, timeoutMs, pollIntervalMs)
+end function
+
+' ----------------------------------------------------------------
+' Polls a SceneGraph node field until its value differs from its initial value.
+' @param node (object) the roSGNode to inspect
+' @param fieldName (string) the field name to read
+' @param timeoutMs (integer) maximum wait time in milliseconds (default 2000)
+' @param pollIntervalMs (integer) wait() step in milliseconds (default 10)
+' @return (boolean) true if the field changed before timeout
+' ----------------------------------------------------------------
+function waitForFieldChange(node as dynamic, fieldName as string, timeoutMs = 2000 as integer, pollIntervalMs = 10 as integer) as boolean
+    if (node = invalid)
+        return false
+    end if
+
+    return waitUntil(function(ctx as dynamic) as boolean
+        return not __taskWaitValuesEqual(ctx.node[ctx.fieldName], ctx.initialValue)
+    end function, {
+        node: node,
+        fieldName: fieldName,
+        initialValue: node[fieldName]
+    }, timeoutMs, pollIntervalMs)
+end function
+
+function __taskWaitValuesEqual(a as dynamic, b as dynamic) as boolean
+    if (a = invalid and b = invalid)
+        return true
+    else if (a = invalid or b = invalid)
+        return false
+    else if (GetInterface(a, "ifSGNodeChildren") <> invalid or GetInterface(b, "ifSGNodeChildren") <> invalid)
+        if (GetInterface(a, "ifSGNodeChildren") <> invalid and GetInterface(b, "ifSGNodeChildren") <> invalid)
+            return a.isSameNode(b)
+        end if
+        return false
+    else if (GetInterface(a, "ifAssociativeArray") <> invalid or GetInterface(b, "ifAssociativeArray") <> invalid)
+        if (GetInterface(a, "ifAssociativeArray") <> invalid and GetInterface(b, "ifAssociativeArray") <> invalid)
+            return __taskWaitAssocArraysEqual(a, b)
+        end if
+        return false
+    else if (GetInterface(a, "ifArray") <> invalid or GetInterface(b, "ifArray") <> invalid)
+        if (GetInterface(a, "ifArray") <> invalid and GetInterface(b, "ifArray") <> invalid)
+            return __taskWaitArraysEqual(a, b)
+        end if
+        return false
+    else if (GetInterface(a, "ifBoolean") <> invalid or GetInterface(b, "ifBoolean") <> invalid)
+        if (GetInterface(a, "ifBoolean") <> invalid and GetInterface(b, "ifBoolean") <> invalid)
+            return a = b
+        end if
+        return false
+    else if (GetInterface(a, "ifString") <> invalid or GetInterface(b, "ifString") <> invalid)
+        if (GetInterface(a, "ifString") <> invalid and GetInterface(b, "ifString") <> invalid)
+            return a = b
+        end if
+        return false
+    else if (__taskWaitIsNumber(a) and __taskWaitIsNumber(b))
+        return a = b
+    end if
+    return false
+end function
+
+function __taskWaitIsNumber(value as dynamic) as boolean
+    return GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifLongInt") <> invalid or GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid
+end function
+
+function __taskWaitAssocArraysEqual(a as object, b as object) as boolean
+    if (a.count() <> b.count())
+        return false
+    end if
+    for each key in a
+        if (not b.DoesExist(key))
+            return false
+        end if
+        if (not __taskWaitValuesEqual(a[key], b[key]))
+            return false
+        end if
+    end for
+    return true
+end function
+
+function __taskWaitArraysEqual(a as object, b as object) as boolean
+    if (a.count() <> b.count())
+        return false
+    end if
+    for i = 0 to a.count() - 1
+        if (not __taskWaitValuesEqual(a[i], b[i]))
+            return false
+        end if
+    end for
+    return true
+end function
+
+' ----------------------------------------------------------------
+' Polls a Task node until its state reaches "stop" or timeoutMs elapses.
+' @param task (object) the Task roSGNode
+' @param timeoutMs (integer) maximum wait time in milliseconds (default 2000)
+' @param pollIntervalMs (integer) wait() step in milliseconds (default 10)
+' @return (boolean) true if the task stopped before timeout
+' ----------------------------------------------------------------
+function waitForTaskStop(task as dynamic, timeoutMs = 2000 as integer, pollIntervalMs = 10 as integer) as boolean
+    return waitForFieldValue(task, "state", "stop", timeoutMs, pollIntervalMs)
+end function
+
+' ----------------------------------------------------------------
+' Yields via wait() until at least durationMs milliseconds have elapsed.
+' Use instead of sleep() in brs-node tests that verify negative/timeout behavior.
+' @param durationMs (integer) time to wait in milliseconds
+' @param pollIntervalMs (integer) wait() step in milliseconds (default 10)
+' ----------------------------------------------------------------
+sub waitForDuration(durationMs as integer, pollIntervalMs = 10 as integer)
+    if (durationMs <= 0)
+        return
+    end if
+
+    stepMs = pollIntervalMs
+    if (stepMs < 1)
+        stepMs = 1
+    end if
+
+    timer = CreateObject("roTimespan")
+    port = CreateObject("roMessagePort")
+    while (true)
+        remaining = durationMs - timer.TotalMilliseconds()
+        if (remaining <= 0)
+            return
+        end if
+        waitMs = stepMs
+        if (remaining < waitMs)
+            waitMs = remaining
+        end if
+        wait(waitMs, port)
+    end while
+end sub

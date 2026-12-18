@@ -124,6 +124,7 @@ function RumCrashReporterTaskTest__WhenReasonIsValid_ThenWriteErrorAndViewEvents
             id: IG_GetString(16),
             url: IG_GetString(16),
             name: IG_GetString(16),
+            is_active: true,
             time_spent: IG_GetInteger(),
             action: { count: IG_GetInteger() },
             error: { count: IG_GetInteger() },
@@ -181,6 +182,7 @@ function RumCrashReporterTaskTest__WhenReasonIsValid_ThenWriteErrorAndViewEvents
     Assert.that(viewEvent.version).isEqualTo(fakePreviousViewEvent.version)
     Assert.that(viewEvent.view.id).isEqualTo(fakePreviousViewEvent.view.id)
     Assert.that(viewEvent.view.name).isEqualTo(fakePreviousViewEvent.view.name)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
     Assert.that(viewEvent.view.time_spent).isEqualTo(fakePreviousViewEvent.view.time_spent + 100000000)
     Assert.that(viewEvent.view.url).isEqualTo(fakePreviousViewEvent.view.url)
     Assert.that(viewEvent.view.action.count).isEqualTo(fakePreviousViewEvent.view.action.count)
@@ -234,6 +236,7 @@ function RumCrashReporterTaskTest__WhenReasonIsValid_ThenWriteErrorWithStackAndV
             id: IG_GetString(16),
             url: IG_GetString(16),
             name: IG_GetString(16),
+            is_active: true,
             time_spent: IG_GetInteger(),
             action: { count: IG_GetInteger() },
             error: { count: IG_GetInteger() },
@@ -293,6 +296,7 @@ function RumCrashReporterTaskTest__WhenReasonIsValid_ThenWriteErrorWithStackAndV
     Assert.that(viewEvent.version).isEqualTo(fakePreviousViewEvent.version)
     Assert.that(viewEvent.view.id).isEqualTo(fakePreviousViewEvent.view.id)
     Assert.that(viewEvent.view.name).isEqualTo(fakePreviousViewEvent.view.name)
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
     Assert.that(viewEvent.view.time_spent).isEqualTo(fakePreviousViewEvent.view.time_spent + 100000000)
     Assert.that(viewEvent.view.url).isEqualTo(fakePreviousViewEvent.view.url)
     Assert.that(viewEvent.view.action.count).isEqualTo(fakePreviousViewEvent.view.action.count)
@@ -362,6 +366,10 @@ function RumCrashReporterTaskTest__WhenReasonIsUnknown_ThenWriteErrorAndViewEven
     Assert.that(errorEvent.context).isEqualTo(fakePreviousViewEvent.context)
     Assert.that(errorEvent.device).isEqualTo(fakePreviousViewEvent.device)
     Assert.that(errorEvent.os).isEqualTo(fakePreviousViewEvent.os)
+
+    viewEvent = ParseJson(updates[1])
+    Assert.that(viewEvent).isNotInvalid()
+    Assert.that(viewEvent.view.is_active).isEqualTo(false)
 
     Assert.that(lastViewFilePath).doesNotExist()
     return ""

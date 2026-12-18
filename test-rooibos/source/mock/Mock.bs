@@ -1,0 +1,371 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' *****************************************************************
+' Mock
+' Handles all mock related logic for SceneGraph mock components
+' *****************************************************************
+
+' ----------------------------------------------------------------
+' Mock constructor (named createMock to avoid colliding with Rooibos
+' BaseTestSuite's local 'mock' variable in the global source scope).
+' @return (object) a new Mock instance
+' ----------------------------------------------------------------
+function createMock() as object
+    instance = {
+        calls: [],
+        stubs: [],
+        fieldUpdates: []
+    }
+
+    instance.reset = Mock__reset
+    instance.recordFunctionCall = Mock__recordFunctionCall
+    instance.recordFieldUpdate = Mock__recordFieldUpdate
+    instance.stubCall = Mock__stubCall
+    instance.assertFunctionCalled = Mock__assertFunctionCalled
+    instance.assertNoInteractions = Mock__assertNoInteractions
+    instance.getFieldUpdates = Mock__getFieldUpdates
+    instance.getStubReturnValue = Mock__getStubReturnValue
+    instance.captureFunctionCalls = Mock__captureFunctionCalls
+
+    return instance
+end function
+
+' ----------------------------------------------------------------
+' Resets all stubs, recorded calls, and field updates
+' ----------------------------------------------------------------
+sub Mock__reset()
+    m.calls = []
+    m.stubs = []
+    m.fieldUpdates = []
+end sub
+
+' ----------------------------------------------------------------
+' Records a function as being called
+' @param functionName (string) the name of the function called
+' @param params (object) the parameters for the function
+' ----------------------------------------------------------------
+sub Mock__recordFunctionCall(functionName as string, params as object)
+    datadogroku_ddLogInfo("Recording Function Call on mock: " + functionName)
+    m.calls.Push({
+        functionName: functionName,
+        params: params,
+        consumed: false
+    })
+end sub
+
+' ----------------------------------------------------------------
+' Records a field as being updated
+' @param fieldName (string) the name of the field
+' @param value (dynamic) the value of the field
+' ----------------------------------------------------------------
+sub Mock__recordFieldUpdate(fieldName as string, value as dynamic)
+    m.fieldUpdates.Push({
+        fieldName: fieldName,
+        value: value
+    })
+end sub
+
+' ----------------------------------------------------------------
+' Prepares the mock to return a given value for a function call
+' @param functionName (string) the name of the function to stub
+' @param params (object) the parameters for the function. If a
+'     parameter is not given, it means any value will be a match
+' @param returnValue (dynamic) the value to return
+' ----------------------------------------------------------------
+sub Mock__stubCall(functionName as string, params as object, returnValue as dynamic)
+    m.stubs.Push({
+        functionName: functionName,
+        params: params,
+        returnValue: returnValue
+    })
+end sub
+
+' ----------------------------------------------------------------
+' Verifies if the given function was actually called
+' @param functionName (string) the name of the function to check
+' @param params (object) the parameters for the function. If a
+'     parameter is not given, it means any value is a match
+' @param times (integer) the expected number of times the method is called (default is 1)
+'     a positive value means "exactly" (e.g.: 5 means exactly 5 times)
+'     a negative value means "at least the absolute value" (e.g.: -1 means at least once)
+' @return (string) an empty string if there is a match, or an error message
+' ----------------------------------------------------------------
+function Mock__assertFunctionCalled(functionName as string, params as object, times = 1 as integer) as string
+    wrongParams = ""
+    matchedCalls = 0
+    for each call in m.calls
+        if (call.functionName = functionName and not call.consumed)
+            isMatch = true
+            for each param in params
+                if (not checkParamMatch(params[param], call.params[param]))
+                    wrongParams += chr(10) + " - " + functionName + "() was called with params " + __mockAsString(call.params)
+                    wrongParams += chr(10) + " - - > first mismatched param: " + param
+                    wrongParams += chr(10) + "       " + __mockAsString(params[param]) + " ≠ " + __mockAsString(call.params[param])
+                    isMatch = false
+                end if
+            end for
+            if (isMatch)
+                call.consumed = true
+                matchedCalls++
+            end if
+        end if
+    end for
+
+    if (times >= 0 and matchedCalls = times)
+        ' exact match
+        return ""
+    else if (times < 0 and matchedCalls >= -times)
+        ' at least match
+        return ""
+    else if (matchedCalls > 0)
+        ' invalid count
+        if (times >= 0)
+            return "Expected exactly " + times.toStr() + " call(s) to " + functionName + " but function was called " + matchedCalls.toStr() + " time(s)"
+        else
+            return "Expected at least " + (-times).toStr() + " call(s) to " + functionName + " but function was called " + matchedCalls.toStr() + " time(s)"
+        end if
+    else
+        ' no match found, means invalid params
+        if (wrongParams = "")
+            wrongParams = chr(10) + " - " + functionName + "() was never called"
+        end if
+        return "Expected call to " + functionName + " with params " + __mockAsString(params) + wrongParams
+    end if
+end function
+
+' ----------------------------------------------------------------
+' Returns all the calls to the given function matching the params
+' @param functionName (string) the name of the function to check
+' @param params (object) the parameters for the function. If a
+'     parameter is not given, it means any value is a match
+' @return (object) an array of params for each matching function call
+' ----------------------------------------------------------------
+function Mock__captureFunctionCalls(functionName as string, params as object) as object
+    matchedCalls = []
+    for each call in m.calls
+        if (call.functionName = functionName)
+            isMatch = true
+            for each param in params
+                if (not checkParamMatch(params[param], call.params[param]))
+                    isMatch = false
+                end if
+            end for
+            if (isMatch)
+                matchedCalls.Push(call.params)
+            end if
+        end if
+    end for
+
+    return matchedCalls
+end function
+
+' ----------------------------------------------------------------
+' Verifies that the current mock was never called
+' @return (string) an empty string if there were no calls, or an error message
+' ----------------------------------------------------------------
+function Mock__assertNoInteractions() as string
+    if (m.calls.count() = 0)
+        return ""
+    end if
+
+    return "Expected no interactions with mock but mock was called " + m.calls.count().toStr() + " times"
+end function
+
+' ----------------------------------------------------------------
+' @param fieldName (string) the name of the field
+' @return (object) an array with all the updated values of the field
+' ----------------------------------------------------------------
+function Mock__getFieldUpdates(fieldName as string) as object
+    result = []
+    for each update in m.fieldUpdates
+        if (update.fieldName = fieldName)
+            result.Push(update.value)
+        end if
+    end for
+    return result
+end function
+
+' ----------------------------------------------------------------
+' Returns a previously stubbed value if the parameters match
+' @param functionName (string) the name of the function called
+' @param params (object) the parameters for the call
+' @return (dynamic) the previously stubbed value, or invalid
+' ----------------------------------------------------------------
+function Mock__getStubReturnValue(functionName as string, params as object) as dynamic
+    wrongParams = ""
+    for each stub in m.stubs
+        if (stub.functionName = functionName)
+            isMatch = true
+            for each param in stub.params
+                if (not checkParamMatch(stub.params[param], params[param]))
+                    wrongParams += chr(10) + " - " + functionName + "() was stubbed with params " + __mockAsString(stub.params)
+                    wrongParams += chr(10) + " - - > first mismatched param: " + param
+                    wrongParams += chr(10) + "       " + __mockAsString(params[param]) + " ≠ " + __mockAsString(stub.params[param])
+                    isMatch = false
+                end if
+            end for
+            if (isMatch)
+                return stub.returnValue
+            end if
+        end if
+    end for
+
+    datadogroku_ddLogWarning("No stub match found for " + functionName + "(" + __mockAsString(params) + "):" + wrongParams)
+    return invalid
+end function
+
+' ----------------------------------------------------------------
+' Verifies whether the two values actually match
+' @param expected (dynamic) the expected value to test
+' @param actual (dynamic) the actual value used
+' @return (boolean) true if both values match each other
+' ----------------------------------------------------------------
+function checkParamMatch(expected as dynamic, actual as dynamic) as boolean
+    if (expected = invalid)
+        return actual = invalid
+    else if (actual = invalid)
+        return expected = invalid
+    else if (__mockIsString(expected) and __mockIsString(actual))
+        return expected = actual
+    else if (__mockIsSGNode(expected) and __mockIsSGNode(actual))
+        return expected.subType() = actual.subType()
+    else if (__mockIsArray(expected) and __mockIsArray(actual))
+        return checkArrayMatch(expected, actual)
+    else if (__mockIsAssocArray(expected) and __mockIsAssocArray(actual))
+        return checkAssocArrayMatch(expected, actual)
+    else if (__mockIsNumber(expected) and __mockIsNumber(actual))
+        return expected = actual
+    else if (__mockIsBoolean(expected) and __mockIsBoolean(actual))
+        return expected = actual
+    end if
+
+    expectedType = type(expected)
+    actualType = type(actual)
+    datadogroku_ddLogVerbose("comparing type " + expectedType + " with type " + actualType)
+    return false
+end function
+
+' ----------------------------------------------------------------
+' Verifies whether the two Associative Arrays actually match
+' (checks every key present in expected against actual)
+' @param expected (object) the expected value to test
+' @param actual (object) the actual value used
+' @return (boolean) true if objects values match each other
+' ----------------------------------------------------------------
+function checkAssocArrayMatch(expected as object, actual as object) as boolean
+    for each key in expected
+        expectedValue = expected[key]
+        actualValue = actual[key]
+        if (not checkParamMatch(expectedValue, actualValue))
+            datadogroku_ddLogVerbose("-->> assoc array mismatch for key " + key + " <" + __mockAsString(expectedValue) + "> != <" + __mockAsString(actualValue) + "> ")
+            return false
+        end if
+    end for
+    return true
+end function
+
+' ----------------------------------------------------------------
+' Verifies whether the two Arrays actually match
+' @param expected (object) the expected value to test
+' @param actual (object) the actual value used
+' @return (boolean) true if arrays match element by element
+' ----------------------------------------------------------------
+function checkArrayMatch(expected as object, actual as object) as boolean
+    if (expected.count() <> actual.count())
+        return false
+    end if
+
+    count = expected.count()
+
+    for i = 0 to count - 1
+        expectedValue = expected[i]
+        actualValue = actual[i]
+        if (not checkParamMatch(expectedValue, actualValue))
+            datadogroku_ddLogVerbose("-->> array mismatch at index " + i.toStr() + " <" + __mockAsString(expectedValue) + "> != <" + __mockAsString(actualValue) + "> ")
+            return false
+        end if
+    end for
+    return true
+end function
+
+function __mockIsValid(value as dynamic) as boolean
+    return Type(value) <> "<uninitialized>" and value <> invalid
+end function
+
+function __mockIsBoolean(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifBoolean") <> invalid
+end function
+
+function __mockIsInteger(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifInt") <> invalid and (Type(value) = "roInt" or Type(value) = "roInteger" or Type(value) = "Integer")
+end function
+
+function __mockIsLongInteger(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifLongInt") <> invalid
+end function
+
+function __mockIsFloat(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifFloat") <> invalid
+end function
+
+function __mockIsDouble(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifDouble") <> invalid
+end function
+
+function __mockIsNumber(value as dynamic) as boolean
+    return __mockIsLongInteger(value) or __mockIsDouble(value) or __mockIsInteger(value) or __mockIsFloat(value)
+end function
+
+function __mockIsString(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifString") <> invalid
+end function
+
+function __mockIsArray(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifArray") <> invalid
+end function
+
+function __mockIsAssocArray(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifAssociativeArray") <> invalid
+end function
+
+function __mockIsSGNode(value as dynamic) as boolean
+    return __mockIsValid(value) and GetInterface(value, "ifSGNodeChildren") <> invalid
+end function
+
+function __mockAsString(input as dynamic) as string
+    if (not __mockIsValid(input))
+        return "<invalid>"
+    else if (__mockIsString(input))
+        return chr(34) + input + chr(34)
+    else if (__mockIsInteger(input) or __mockIsLongInteger(input) or __mockIsBoolean(input))
+        return input.toStr()
+    else if (__mockIsFloat(input) or __mockIsDouble(input))
+        return Str(input).Trim()
+    else if (__mockIsSGNode(input))
+        return "roSGNode/" + input.subType()
+    else if (Type(input) = "roList")
+        return "roList/" + __mockAsString(input.ToArray())
+    else if (__mockIsArray(input))
+        parts = []
+        for each item in input
+            parts.Push(__mockAsString(item))
+        end for
+        return "[" + parts.Join(", ") + "]"
+    else if (__mockIsAssocArray(input))
+        first = true
+        asString = "{ "
+        for each key in input
+            if (not first)
+                asString += ", "
+            end if
+            asString += key + ": " + __mockAsString(input[key])
+            first = false
+        end for
+        asString += " }"
+        return asString
+    end if
+
+    return "<" + Type(input) + ">"
+end function
