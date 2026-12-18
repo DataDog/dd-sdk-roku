@@ -94,6 +94,8 @@ else
     exit 1
 fi
 
-if (($2 == "-listen")); then
-    telnet $ROKU_DEV_TARGET 8085
+if [[ "${2:-}" == "-listen" ]]; then
+    echo "---- Device console: press Ctrl+C to disconnect (closing the Roku app leaves the console open)"
+    # Keep Ctrl+C local and replace this process so no console child is left behind.
+    exec nc "$ROKU_DEV_TARGET" 8085
 fi
