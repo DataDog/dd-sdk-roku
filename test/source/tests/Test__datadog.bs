@@ -28,7 +28,8 @@ function TestSuite__Datadog() as object
     this.addTest("WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomIsSetInGlobal", DatadogTest__WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomIsSetInGlobal)
     this.addTest("WhenInitialize_WithEmptyIgnoredExitEvents_ThenEmptyListIsSetInGlobal", DatadogTest__WhenInitialize_WithEmptyIgnoredExitEvents_ThenEmptyListIsSetInGlobal)
     this.addTest("WhenInitialize_ThenIgnoredExitEventsAndTraceAgentArePublishedBeforeRumAgent", DatadogTest__WhenInitialize_ThenIgnoredExitEventsAndTraceAgentArePublishedBeforeRumAgent)
-    this.addTest("WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomListIsPublishedBeforeRumAgent", DatadogTest__WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomListIsPublishedBeforeRumAgent)
+    this.addTest("WhenInitializeWithCustomIgnoredExits_ThenPublishBeforeRumAgent", DatadogTest__WhenInitializeWithCustomIgnoredExits_ThenPublishBeforeRumAgent)
+    this.addTest("WhenMockGlobalSeesSameAndNewAgents_ThenRecordDistinctAgents", DatadogTest__WhenMockGlobalSeesSameAndNewAgents_ThenRecordDistinctAgents)
     this.addTest("WhenInitialize_WithoutClientToken_ThenDoesNotPublishAgentsOrConfig", DatadogTest__WhenInitialize_WithoutClientToken_ThenDoesNotPublishAgentsOrConfig)
     this.addTest("WhenInitialize_WithoutApplicationId_ThenDoesNotPublishRumAgentOrConfig", DatadogTest__WhenInitialize_WithoutApplicationId_ThenDoesNotPublishRumAgentOrConfig)
     this.addTest("WhenInitializeTwice_ThenSingletonsAreNotDuplicated", DatadogTest__WhenInitializeTwice_ThenSingletonsAreNotDuplicated)
@@ -643,11 +644,66 @@ function DatadogTest__WhenInitialize_ThenIgnoredExitEventsAndTraceAgentArePublis
 end function
 
 '----------------------------------------------------------------
+' Given: a global mock that has recorded one agent publication
+'  When: the same agent is notified again, followed by a replacement
+'  Then: preserves the first snapshot and records the replacement separately
+'----------------------------------------------------------------
+function DatadogTest__WhenMockGlobalSeesSameAndNewAgents_ThenRecordDistinctAgents() as string
+    ' Given
+    fakeGlobal = CreateObject("roSGNode", "MockGlobalNode")
+    fakeGlobal.addFields({
+        datadogIgnoredExitEvents: ["EXIT_USER_NAV"],
+        datadogTraceAgent: { traceSampleRate: 50 }
+    })
+    firstAgent = CreateObject("roSGNode", "Task")
+    fakeGlobal.datadogRumAgent = firstAgent
+
+    ignoredSnapshots = fakeGlobal@.getFieldUpdates("ignoredExitEventsAtRumAgentSet")
+    Assert.that(ignoredSnapshots).hasSize(1)
+
+    ' When (mutate the same node, then force another notification for it)
+    fakeGlobal.setFields({
+        datadogIgnoredExitEvents: ["EXIT_USER_KILL"],
+        datadogTraceAgent: { traceSampleRate: 75 }
+    })
+    firstAgent.id = "same-agent"
+    fakeGlobal.datadogRumAgent = invalid
+    fakeGlobal.datadogRumAgent = firstAgent
+
+    ' Then (repeat notifications must not overwrite the initial snapshot)
+    ignoredSnapshots = fakeGlobal@.getFieldUpdates("ignoredExitEventsAtRumAgentSet")
+    Assert.that(ignoredSnapshots).hasSize(1)
+    Assert.that(ignoredSnapshots[0]).hasSize(1)
+    Assert.that(ignoredSnapshots[0][0]).isEqualTo("EXIT_USER_NAV")
+    traceSnapshots = fakeGlobal@.getFieldUpdates("traceAgentAtRumAgentSet")
+    Assert.that(traceSnapshots).hasSize(1)
+    Assert.that(traceSnapshots[0].traceSampleRate).isEqualTo(50)
+
+    ' When (a different agent is published)
+    secondAgent = CreateObject("roSGNode", "Task")
+    fakeGlobal.datadogRumAgent = secondAgent
+
+    ' Then (the mock must keep detecting replacement publications)
+    ignoredSnapshots = fakeGlobal@.getFieldUpdates("ignoredExitEventsAtRumAgentSet")
+    Assert.that(ignoredSnapshots).hasSize(2)
+    Assert.that(ignoredSnapshots[1]).hasSize(1)
+    Assert.that(ignoredSnapshots[1][0]).isEqualTo("EXIT_USER_KILL")
+    traceSnapshots = fakeGlobal@.getFieldUpdates("traceAgentAtRumAgentSet")
+    Assert.that(traceSnapshots).hasSize(2)
+    Assert.that(traceSnapshots[1].traceSampleRate).isEqualTo(75)
+    stateSnapshots = fakeGlobal@.getFieldUpdates("rumAgentStateAtRumAgentSet")
+    Assert.that(stateSnapshots).hasSize(2)
+    Assert.that(stateSnapshots[0]).isEqualTo("init")
+    Assert.that(stateSnapshots[1]).isEqualTo("init")
+    return ""
+end function
+
+'----------------------------------------------------------------
 ' Given: a valid configuration with a custom ignoredExitEvents list
 '  When: initializing the SDK
 '  Then: the custom list is already published on global when datadogRumAgent is published
 '----------------------------------------------------------------
-function DatadogTest__WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomListIsPublishedBeforeRumAgent() as string
+function DatadogTest__WhenInitializeWithCustomIgnoredExits_ThenPublishBeforeRumAgent() as string
     ' Given
     customIgnoredExitEvents = ["EXIT_USER_KILL", "EXIT_USER_NAV", "EXIT_BRIGHTSCRIPT_CRASH"]
     configuration = {

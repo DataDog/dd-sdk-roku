@@ -19,14 +19,12 @@ end sub
 ' Records the state of global configuration fields at the moment
 ' each distinct datadogRumAgent node is published (before startup).
 '
-' In Roku SceneGraph, observing a type="node" field re-fires whenever
-' fields on the referenced RumAgent Task node change (control, state,
-' rumScope, telemetryScope, writer, addConfigTelemetry). Skipping
-' re-notifications for the same node via isSameNode ignores those
-' expected mutations while still recording any second distinct agent.
+' Ignore repeated notifications for the same node, but still record
+' a replacement agent. Read the event value so a later field update
+' cannot change which publication this callback records.
 ' ----------------------------------------------------------------
-sub onRumAgentSet()
-    rumAgent = m.top.datadogRumAgent
+sub onRumAgentSet(event as object)
+    rumAgent = event.getData()
     if (rumAgent = invalid)
         return
     end if
