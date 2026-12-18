@@ -670,6 +670,10 @@ function DatadogTest__WhenInitialize_WithCustomIgnoredExitEvents_ThenCustomListI
     Assert.that(ignoredSnapshots[0]).contains("EXIT_USER_KILL")
     Assert.that(ignoredSnapshots[0]).contains("EXIT_USER_NAV")
     Assert.that(ignoredSnapshots[0]).contains("EXIT_BRIGHTSCRIPT_CRASH")
+
+    stateSnapshots = fakeGlobal@.getFieldUpdates("rumAgentStateAtRumAgentSet")
+    Assert.that(stateSnapshots).hasSize(1)
+    Assert.that(stateSnapshots[0]).isEqualTo("init")
     return ""
 end function
 

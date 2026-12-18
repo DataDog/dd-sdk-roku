@@ -11,18 +11,23 @@
 ' Initialize the component
 ' ----------------------------------------------------------------
 sub init()
+    m.captured = false
     m.top.observeField("datadogRumAgent", "onRumAgentSet")
 end sub
 
 ' ----------------------------------------------------------------
 ' Records the state of global configuration fields at the moment
-' datadogRumAgent is published (before the agent is started).
+' datadogRumAgent is first published (before the agent is started),
+' then stops observing so later Task field changes do not re-fire it.
 ' ----------------------------------------------------------------
 sub onRumAgentSet()
+    rumAgent = m.top.datadogRumAgent
+    if (m.captured or rumAgent = invalid)
+        return
+    end if
+    m.captured = true
+    m.top.unobserveField("datadogRumAgent")
     recordFieldUpdate("ignoredExitEventsAtRumAgentSet", m.top.getField("datadogIgnoredExitEvents"))
     recordFieldUpdate("traceAgentAtRumAgentSet", m.top.getField("datadogTraceAgent"))
-    rumAgent = m.top.datadogRumAgent
-    if (rumAgent <> invalid)
-        recordFieldUpdate("rumAgentStateAtRumAgentSet", rumAgent.state)
-    end if
+    recordFieldUpdate("rumAgentStateAtRumAgentSet", rumAgent.state)
 end sub
