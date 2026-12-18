@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 
+Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Copyright 2022-Today Datadog, Inc.
+-->
+<component name="FlagsClient" extends="Node" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://devtools.web.roku.com/schema/RokuSceneGraph.xsd">
+
+    <script type="text/brightscript" uri="pkg:/components/flags/FlagsClient.bs" />
+
+    <interface>
+        <!-- One of "notReady", "reconciling", "ready", "stale", "error" -->
+        <field id="state" type="string" value="notReady" />
+        <!-- {type, state, errorCode}; type is one of "ready", "stale", "error", "reconciling", "contextChanged", "configurationChanged" -->
+        <field id="providerEvent" type="assocarray" alwaysNotify="true" />
+        <!-- {requestId, success, error}, the result of a setEvaluationContext call -->
+        <field id="contextResult" type="assocarray" alwaysNotify="true" />
+
+        <!-- Dependency Injection -->
+        <field id="agent" type="node" />
+
+        <!-- Evaluation context -->
+        <function name="setEvaluationContext" />
+
+        <!-- Flag values -->
+        <function name="getBooleanValue" />
+        <function name="getStringValue" />
+        <function name="getIntegerValue" />
+        <function name="getDoubleValue" />
+        <function name="getObjectValue" />
+
+        <!-- Flag details -->
+        <function name="getBooleanDetails" />
+        <function name="getStringDetails" />
+        <function name="getIntegerDetails" />
+        <function name="getDoubleDetails" />
+        <function name="getObjectDetails" />
+
+        <!-- Internal -->
+        <function name="setup" />
+        <function name="flush" />
+    </interface>
+
+</component>
