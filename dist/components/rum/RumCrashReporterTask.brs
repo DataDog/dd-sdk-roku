@@ -55,6 +55,7 @@ sub sendCrashReport()
         if (filePath = currentSessionlastViewEventFilePath)
             ddLogVerbose("Ignoring current session file: " + filename)
         else if (filename.Left(10) = "_last_view")
+            ' TODO(RUM-20883): Close persisted active views on ignored or empty channel exits.
             if (keep)
                 ddLogVerbose("Found last view file " + filePath)
                 sendCrashReportFromViewEventFile(filePath)
@@ -158,6 +159,7 @@ sub sendCrashReportFromViewEventFile(filepath as string)
         count: 1
     }
     lastViewEvent.view.time_spent = timeSpentNs&
+    lastViewEvent.view.is_active = false
     ddLogInfo("RumCrashReporterTask, writing view update")
     m.top.writer.writeEvent = FormatJson(lastViewEvent)
 end sub
