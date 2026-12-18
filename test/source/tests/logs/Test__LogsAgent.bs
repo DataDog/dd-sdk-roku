@@ -81,8 +81,8 @@ sub LogsAgentTest__SetUp()
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
     m.testSuite.fakeOsVersionMajor = IG_GetString(16)
-    m.testSuite.fakeSite = IG_GetString(3)
-    m.testSuite.fakeClientToken = "pub" + IG_GetString(32)
+    ' A valid site avoids setup errors; the mock writer and uploader prevent network requests.
+    m.testSuite.fakeSite = "us1"
     m.testSuite.fakeService = IG_GetString(32)
     m.testSuite.fakeEnv = IG_GetString(8)
     m.testSuite.fakeVersion = IG_GetString(8)
@@ -114,7 +114,6 @@ sub LogsAgentTest__SetUp()
     m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
     m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
     m.testSuite.testedNode.site = m.testSuite.fakeSite
-    m.testSuite.testedNode.clientToken = m.testSuite.fakeClientToken
     m.testSuite.testedNode.service = m.testSuite.fakeService
     m.testSuite.testedNode.version = m.testSuite.fakeVersion
     m.testSuite.testedNode.env = m.testSuite.fakeEnv
@@ -128,8 +127,7 @@ sub LogsAgentTest__SetUpNoMock()
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
     m.testSuite.fakeOsVersionMajor = IG_GetString(16)
-    m.testSuite.site = IG_GetString(3)
-    m.testSuite.fakeClientToken = "pub" + IG_GetString(32)
+    m.testSuite.fakeSite = "us1"
     m.testSuite.fakeService = IG_GetString(32)
     m.testSuite.fakeEnv = IG_GetString(8)
     m.testSuite.fakeGlobalUserInfo = {
@@ -156,7 +154,6 @@ sub LogsAgentTest__SetUpNoMock()
     ' Tested Task
     m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_LogsAgent")
     m.testSuite.testedNode.site = m.testSuite.fakeSite
-    m.testSuite.testedNode.clientToken = m.testSuite.fakeClientToken
     m.testSuite.testedNode.service = m.testSuite.fakeService
     m.testSuite.testedNode.version = m.testSuite.fakeVersion
     m.testSuite.testedNode.env = m.testSuite.fakeEnv
