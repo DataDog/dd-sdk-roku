@@ -6,6 +6,10 @@
 '* MockRumScope: a mock for a Rum*Scope component.
 '*****************************************************************
 
+import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
+import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
+import "pkg:/source/roku_modules/datadogroku/rum/rumHelper.brs"
+
 ' ----------------------------------------------------------------
 ' Initialize the component
 ' ----------------------------------------------------------------
@@ -26,10 +30,18 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) stubbed return value (e.g. session id change), or invalid
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
+    if (m.top.captureLastSessionRegistry)
+        recordFieldUpdate("registryLastSessionOnHandleEvent", datadogroku_readLastSessionId(m.top.applicationId))
+    end if
     recordFunctionCall("handleEvent", { event: event, writer: writer })
-end sub
+    if (hasStub("handleEvent"))
+        return getStubReturnValue("handleEvent", { event: event, writer: writer })
+    end if
+    return invalid
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not
