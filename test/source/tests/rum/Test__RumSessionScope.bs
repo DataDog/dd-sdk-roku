@@ -31,6 +31,9 @@ function TestSuite__RumSessionScope() as object
     this.addTest("WhenRenewTrackedSession_ThenReturnsLastSessionId", RumSessionScopeTest__WhenRenewTrackedSession_ThenReturnsLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
     this.addTest("WhenRenewNotTrackedSession_ThenReturnsEmptyLastSessionId", RumSessionScopeTest__WhenRenewNotTrackedSession_ThenReturnsEmptyLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
     this.addTest("WhenSessionExpires_ThenReturnsEmptyLastSessionIdOnce", RumSessionScopeTest__WhenSessionExpires_ThenReturnsEmptyLastSessionIdOnce, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
+    this.addTest("WhenSessionExpiresWithActiveView_ThenPreservesLastSessionIdUntilStopView", RumSessionScopeTest__WhenSessionExpiresWithActiveView_ThenPreservesLastSessionIdUntilStopView, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenStopViewIsFirstEventAfterExpiration_ThenReturnsEmptyLastSessionIdOnce", RumSessionScopeTest__WhenStopViewIsFirstEventAfterExpiration_ThenReturnsEmptyLastSessionIdOnce, RumSessionScopeTest__SetUpWithView, RumSessionScopeTest__TearDown)
+    this.addTest("WhenNotTrackedSessionExpires_ThenReturnsInvalidLastSessionId", RumSessionScopeTest__WhenNotTrackedSessionExpires_ThenReturnsInvalidLastSessionId, RumSessionScopeTest__SetUp, RumSessionScopeTest__TearDown)
 
     this.addTest("WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleNonInteractiveEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
     this.addTest("WhenHandleActionEventAfterTimeout_ThenRenewSession", RumSessionScopeTest__WhenHandleActionEventAfterTimeout_ThenRenewSession, RumSessionScopeTest__SetUpNoSession, RumSessionScopeTest__TearDown)
@@ -1811,5 +1814,79 @@ function RumSessionScopeTest__WhenSessionExpires_ThenReturnsEmptyLastSessionIdOn
     Assert.that(context.sessionState).isEqualTo("expired")
     Assert.that(firstExpiredResult).isEqualTo("")
     Assert.that(secondExpiredResult).isInvalid("repeated post-expiry event returns invalid")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a tracked RumSessionScope with an active view
+'  When: a non-interactive event expires the session, and stopView closes the view later
+'  Then: preserves the saved session id while the view stays open and clears it once on stopView
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenSessionExpiresWithActiveView_ThenPreservesLastSessionIdUntilStopView() as string
+    ' Given
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("tracked")
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+
+    ' When
+    sleep(150)
+    expiredKeepAliveResult = m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+    expiredState = m.testedScope@.getRumContext().sessionState
+    stopViewResult = m.testedScope@.handleEvent({ mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }, m.mockWriter)
+    postStopResult = m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+
+    ' Then
+    Assert.that(expiredState).isEqualTo("expired")
+    Assert.that(expiredKeepAliveResult).isInvalid("registry fallback must stay preserved while expired view remains open")
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    Assert.that(stopViewResult).isEqualTo("", "closing expired tracked view must clear saved session id")
+    Assert.that(postStopResult).isInvalid("subsequent post-expiry event must not clear saved session id again")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a tracked RumSessionScope with an active view
+'  When: stopView is the first event after session expiration
+'  Then: closes the view and returns an empty string once to clear the saved session id
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenStopViewIsFirstEventAfterExpiration_ThenReturnsEmptyLastSessionIdOnce() as string
+    ' Given
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("tracked")
+    Assert.that(m.testedScope.activeView).isNotInvalid()
+
+    ' When
+    sleep(150)
+    stopViewResult = m.testedScope@.handleEvent({ mock: "event", eventType: "stopView", viewName: m.fakeViewName, viewUrl: m.fakeViewUrl }, m.mockWriter)
+    postStopResult = m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+    context = m.testedScope@.getRumContext()
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("expired")
+    Assert.that(m.testedScope.activeView).isEqualTo(invalid)
+    Assert.that(stopViewResult).isEqualTo("", "stopView closing expired tracked view must clear saved session id")
+    Assert.that(postStopResult).isInvalid("repeated post-expiry event must return invalid")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a not_tracked RumSessionScope
+'  When: a non-interactive event arrives after expiration
+'  Then: returns invalid so no redundant registry clear is triggered
+'----------------------------------------------------------------
+function RumSessionScopeTest__WhenNotTrackedSessionExpires_ThenReturnsInvalidLastSessionId() as string
+    ' Given
+    m.testedScope.sessionSampleRate = 0
+    sleep(150)
+    renewResult = m.testedScope@.handleEvent({ mock: "event", eventType: "addAction" }, m.mockWriter)
+    Assert.that(m.testedScope@.getRumContext().sessionState).isEqualTo("not_tracked")
+    Assert.that(renewResult).isEqualTo("")
+
+    ' When
+    sleep(150)
+    expiredResult = m.testedScope@.handleEvent({ mock: "event", eventType: "keepAlive" }, m.mockWriter)
+    context = m.testedScope@.getRumContext()
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("expired")
+    Assert.that(expiredResult).isInvalid("expiring an already-untracked session must not trigger a redundant registry clear")
     return ""
 end function

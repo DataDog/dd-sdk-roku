@@ -74,6 +74,9 @@ function handleEvent(event as object, writer as object) as dynamic
         m.top.activeView.callfunc("handleEvent", forwardedEvent, currentWriter)
         if (not m.top.activeView.callfunc("isActive", invalid))
             m.top.activeView = invalid
+            if (m.wasTrackedBeforeExpiry)
+                lastSessionId = ""
+            end if
             m.wasTrackedBeforeExpiry = false
         end if
     end if
@@ -192,13 +195,17 @@ function updateSession(eventType as dynamic, timestampMs& as longinteger, isFirs
         end if
         m.lastInteractionTimestampMs& = timestampMs&
     else if (isExpired)
-        if (m.sessionState = "tracked")
+        wasTracked = (m.sessionState = "tracked")
+        if (wasTracked)
             m.wasTrackedBeforeExpiry = true
         end if
         if (m.sessionState <> "expired")
             m.sessionState = "expired"
-            ' The next view update drops _last_view for an expired session; drop the saved id too
-            lastSessionId = ""
+            ' Only a previously tracked session can have a saved session id to clear.
+            ' If a tracked view is still open, keep the fallback until it closes or a new session starts.
+            if (wasTracked and m.top.activeView = invalid)
+                lastSessionId = ""
+            end if
         end if
     end if
     return lastSessionId
