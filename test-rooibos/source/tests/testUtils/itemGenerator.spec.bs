@@ -156,6 +156,27 @@ namespace tests
         end sub
 
         '----------------------------------------------------------------
+        @describe("IG_GetItem and IG_GetSimpleType")
+        '----------------------------------------------------------------
+
+        @it("generates an associative array from a top-level schema")
+        sub _()
+            result = IG_GetItem({ id: "string", count: "integer", nested: { ok: "boolean" } })
+            m.assertTrue(rooibos.common.isAssociativeArray(result))
+            m.assertTrue(rooibos.common.isString(result.id))
+            m.assertTrue(rooibos.common.isInteger(result.count))
+            m.assertTrue(rooibos.common.isAssociativeArray(result.nested))
+            m.assertTrue(rooibos.common.isBoolean(result.nested.ok))
+        end sub
+
+        @it("returns invalid for unsupported or invalid schemas")
+        sub _()
+            m.assertInvalid(IG_GetItem("unsupported"))
+            m.assertInvalid(IG_GetItem(invalid))
+            m.assertInvalid(IG_GetSimpleType("unknown"))
+        end sub
+
+        '----------------------------------------------------------------
         @describe("IG_GetBacktrace")
         '----------------------------------------------------------------
 

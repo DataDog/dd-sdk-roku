@@ -76,7 +76,7 @@ namespace tests
         @it("records postFromFile calls and returns stubbed or default status code")
         sub _()
             client = CreateObject("roSGNode", "MockNetworkClient")
-            m.assertHasSubtype(client, "MockNetworkClient")
+            m.assertSubType(client, "MockNetworkClient")
 
             ' Without a matching stub, returns -1
             defaultStatus = client@.postFromFile("https://example.com", "cachefs:/a", { "Content-Type": "text/plain" })
@@ -97,7 +97,7 @@ namespace tests
         sub _()
             scope = CreateObject("roSGNode", "MockRumScope")
             writer = CreateObject("roSGNode", "MockWriterTask")
-            m.assertHasSubtype(scope, "MockRumScope")
+            m.assertSubType(scope, "MockRumScope")
 
             ' Defaults before stubbing
             m.assertEqual(scope@.getRumContext(), {})
@@ -123,7 +123,7 @@ namespace tests
         @it("merges registerTrack assignments into tracks and ignores invalid registrations")
         sub _()
             uploader = CreateObject("roSGNode", "MockUploaderTask")
-            m.assertHasSubtype(uploader, "MockUploaderTask")
+            m.assertSubType(uploader, "MockUploaderTask")
 
             uploader.registerTrack = { id: "rum", info: { trackType: "rum", url: "https://rum.example" } }
             uploader.registerTrack = { id: "logs", info: { trackType: "logs", url: "https://logs.example" } }
@@ -142,7 +142,7 @@ namespace tests
         @it("records every writeEvent field update in order")
         sub _()
             writer = CreateObject("roSGNode", "MockWriterTask")
-            m.assertHasSubtype(writer, "MockWriterTask")
+            m.assertSubType(writer, "MockWriterTask")
 
             writer.writeEvent = "event-1"
             writer.writeEvent = "event-2"

@@ -4,9 +4,6 @@
 
 namespace tests
     class ProbeTestSuite extends DatadogBaseTestSuite
-        public override function getTestSuiteData() as object
-            return { name: "probe", testGroups: [] }
-        end function
     end class
 
     @suite("datadogAssertions")
@@ -133,20 +130,20 @@ namespace tests
         end sub
 
         '----------------------------------------------------------------
-        @describe("assertHasSubtype")
+        @describe("assertSubType")
         '----------------------------------------------------------------
 
         @it("verifies roSGNode subtypes and rejects mismatches")
         sub _()
             node = CreateObject("roSGNode", "MockRumScope")
-            m.assertHasSubtype(node, "MockRumScope")
+            m.assertSubType(node, "MockRumScope")
 
             probe = m.newProbeSuite()
-            m.assertFalse(probe.assertHasSubtype(node, "MockWriterTask"))
+            m.assertFalse(probe.assertSubType(node, "MockWriterTask"))
             m.assertTrue(probe.currentResult.isFail)
 
             probe = m.newProbeSuite()
-            m.assertFalse(probe.assertHasSubtype({}, "Node", "not a node"))
+            m.assertFalse(probe.assertSubType({}, "Node", "not a node"))
             m.assertTrue(probe.currentResult.isFail)
         end sub
 

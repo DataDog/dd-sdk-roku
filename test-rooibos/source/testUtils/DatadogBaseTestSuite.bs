@@ -164,35 +164,6 @@ namespace tests
         end function
 
         ' ----------------------------------------------------------------
-        ' Asserts that node is an roSGNode with the expected subtype.
-        ' @param node (dynamic) value under test
-        ' @param expectedSubtype (dynamic) expected component subtype name
-        ' @param msg (string) optional custom failure message
-        ' @return (boolean) true if satisfied
-        ' ----------------------------------------------------------------
-        function assertHasSubtype(node as dynamic, expectedSubtype as dynamic, msg = "" as string) as boolean
-            if (m.currentResult.isFail)
-                return false
-            end if
-
-            if (not rooibos.common.isString(expectedSubtype))
-                return m.fail("Expected subtype " + rooibos.common.asString(expectedSubtype) + " to be a string but was " + type(expectedSubtype))
-            else if (not rooibos.common.isSGNode(node))
-                return m.fail("Expected " + rooibos.common.asString(node) + " to be an roSGNode but was " + type(node))
-            end if
-
-            actualSubtype = node.subType()
-            if (actualSubtype <> expectedSubtype)
-                if (msg = "")
-                    msg = "Expected node to have subtype " + expectedSubtype + " but was " + actualSubtype
-                end if
-                return m.fail(msg, actualSubtype, expectedSubtype, true)
-            end if
-
-            return true
-        end function
-
-        ' ----------------------------------------------------------------
         ' Asserts that actual and expected refer to the same roSGNode instance.
         ' @param actual (dynamic) node under test
         ' @param expected (dynamic) expected node instance

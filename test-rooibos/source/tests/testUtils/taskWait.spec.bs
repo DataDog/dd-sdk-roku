@@ -124,7 +124,7 @@ namespace tests
 
             m.rumAgent.control = "RUN"
             m.assertTrue(waitForFieldChange(m.rumAgent, "rumScope", 2000, 10))
-            m.assertHasSubtype(m.rumAgent.rumScope, "datadogroku_RumApplicationScope")
+            m.assertSubType(m.rumAgent.rumScope, "datadogroku_RumApplicationScope")
         end sub
 
         '----------------------------------------------------------------
