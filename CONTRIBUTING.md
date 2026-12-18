@@ -13,7 +13,6 @@ You also need to install the project dependencies:
 
 ```shell script
 npm install
-brew install telnet
 ```
 
 You also need to create a `.env` file from the template and fill in your local values:
@@ -49,6 +48,10 @@ The whole project is covered by a set of tests using Roku's official [Unit Testi
 ```shell script
 npm test
 ```
+
+Device tests disable SDK diagnostics and print a final report with failure details. Adjust `datadogVerbosity` in `test/source/main.bs` or `Runner.Logger.SetVerbosity(...)` in `test/components/TestRunner.bs` when debugging.
+
+The console uses `nc` (included with macOS). Press `Ctrl+C` to disconnect; closing the Roku app does not close the console connection.
 
 ### Running the sample app
 

@@ -72,9 +72,9 @@ sub runTests()
         TestSuite__LogsAgent
     ])
 
-    ' setup logger
-    Runner.Logger.SetVerbosity(1) ' 0=basic, 1=normal, 2=verboseFail, 3=verbose
-    Runner.Logger.SetEcho(true)
+    ' Mode 2 includes failure details in the final report when echo is disabled.
+    Runner.Logger.SetVerbosity(2) ' 0=basic, 1=normal, 2=verboseFail, 3=verbose
+    Runner.Logger.SetEcho(false)
     Runner.Logger.SetJUnit(false)
 
     ' run all tests to get one single report

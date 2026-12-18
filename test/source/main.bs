@@ -13,8 +13,9 @@ sub RunUserInterface(args as dynamic)
 
     screen = CreateObject("roSGScreen")
     m.global = screen.getGlobalNode()
+    ' Tests intentionally exercise error paths; keep their SDK logs out of the results.
     m.global.addFields({
-        datadogVerbosity: 5 ' 0 = none; 1 = error; 2 = warning; 3 = info; 4 = verbose; 5 = log threads
+        datadogVerbosity: 0 ' 0 = none; 1 = error; 2 = warning; 3 = info; 4 = verbose; 5 = log threads
     })
 
     m.port = CreateObject("roMessagePort")

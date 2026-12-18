@@ -476,7 +476,7 @@ function DatadogTest__WhenInitialize_WithUploaderAlreadyPresent_ThenExistingIsKe
         env: IG_GetString(16)
     }
     fakeGlobal = CreateObject("roSGNode", "ContentNode")
-    sentinelUploader = CreateObject("roSGNode", "ContentNode")
+    sentinelUploader = CreateObject("roSGNode", "MockUploaderTask")
     fakeGlobal.addFields({ datadogUploader: sentinelUploader })
 
     ' When
