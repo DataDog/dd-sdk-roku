@@ -13,7 +13,6 @@ You also need to install the project dependencies:
 
 ```shell script
 npm install
-brew install telnet
 ```
 
 You also need to create a `.env` file from the template and fill in your local values:
@@ -55,6 +54,10 @@ The whole project is covered by a set of tests using Roku's official [Unit Testi
 ```shell script
 npm test
 ```
+
+Device tests disable SDK diagnostics and print a final report with failure details. Adjust `datadogVerbosity` in `test/source/main.bs` or `Runner.Logger.SetVerbosity(...)` in `test/components/TestRunner.bs` when debugging.
+
+The console uses `nc` (included with macOS). Press `Ctrl+C` to disconnect; closing the Roku app does not close the console connection.
 
 New tests use [Rooibos](https://github.com/rokucommunity/rooibos). They are in the `test-rooibos/` channel, as `*.spec.bs` files under `test-rooibos/source/tests/`, and they run without a device in [brs-node](https://github.com/lvcabral/brs-engine), a BrightScript simulator for Node.js. CI runs them in the `test:rooibos` job. To run them on your computer (Node.js 22 or later):
 
