@@ -1,0 +1,38 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'*****************************************************************
+'* MockGlobalNode: a mock global node that snapshots configuration
+'*     fields when datadogRumAgent is published.
+'*****************************************************************
+
+' ----------------------------------------------------------------
+' Initialize the component
+' ----------------------------------------------------------------
+sub init()
+    m.lastRumAgent = invalid
+    m.top.observeField("datadogRumAgent", "onRumAgentSet")
+end sub
+
+' ----------------------------------------------------------------
+' Records the state of global configuration fields at the moment
+' each distinct datadogRumAgent node is published (before startup).
+'
+' Ignore repeated notifications for the same node, but still record
+' a replacement agent. Read the event value so a later field update
+' cannot change which publication this callback records.
+' ----------------------------------------------------------------
+sub onRumAgentSet(event as object)
+    rumAgent = event.getData()
+    if (rumAgent = invalid)
+        return
+    end if
+    if (m.lastRumAgent <> invalid and rumAgent.isSameNode(m.lastRumAgent))
+        return
+    end if
+    m.lastRumAgent = rumAgent
+    recordFieldUpdate("ignoredExitEventsAtRumAgentSet", m.top.getField("datadogIgnoredExitEvents"))
+    recordFieldUpdate("traceAgentAtRumAgentSet", m.top.getField("datadogTraceAgent"))
+    recordFieldUpdate("rumAgentStateAtRumAgentSet", rumAgent.state)
+end sub
