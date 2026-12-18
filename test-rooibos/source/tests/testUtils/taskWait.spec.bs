@@ -104,17 +104,40 @@ namespace tests
             m.assertTrue(waitForTaskStop(m.rumAgent, 1000, 10))
         end sub
 
+        @it("compares associative-array and array fields structurally without runtime errors")
+        sub _()
+            uploader = CreateObject("roSGNode", "MockUploaderTask")
+            uploader.tracks = {}
+            m.assertTrue(waitForFieldValue(uploader, "tracks", {}, 50, 10))
+            m.assertFalse(waitForFieldValue(uploader, "tracks", { rum: { url: "https://rum.example" } }, 30, 10))
+
+            uploader.registerTrack = { id: "rum", info: { trackType: "rum", url: "https://rum.example" } }
+            m.assertTrue(waitForFieldValue(uploader, "tracks", { rum: { trackType: "rum", url: "https://rum.example" } }, 50, 10))
+            m.assertFalse(waitForFieldValue(uploader, "tracks", { rum: { trackType: "rum", url: "https://other.example" } }, 30, 10))
+
+            node = CreateObject("roSGNode", "Node")
+            node.addFields({ items: [1, { name: "a" }], meta: { tags: ["x", "y"] } })
+            m.assertTrue(waitForFieldValue(node, "items", [1, { name: "a" }], 50, 10))
+            m.assertFalse(waitForFieldValue(node, "items", [1, { name: "b" }], 30, 10))
+            m.assertFalse(waitForFieldValue(node, "items", [1], 30, 10))
+            m.assertTrue(waitForFieldValue(node, "meta", { tags: ["x", "y"] }, 50, 10))
+            m.assertFalse(waitForFieldValue(node, "meta", "not-an-aa", 30, 10))
+        end sub
+
         '----------------------------------------------------------------
         @describe("waitForFieldChange")
         '----------------------------------------------------------------
 
-        @it("returns false for invalid node or unchanged field on timeout")
+        @it("returns false for invalid node or unchanged scalar, associative-array, and array fields on timeout")
         sub _()
             m.assertFalse(waitForFieldChange(invalid, "id", 50, 10))
 
             node = CreateObject("roSGNode", "Node")
             node.id = "static"
-            m.assertFalse(waitForFieldChange(node, "id", 40, 10))
+            node.addFields({ config: { a: 1 }, list: ["x", "y"] })
+            m.assertFalse(waitForFieldChange(node, "id", 30, 10))
+            m.assertFalse(waitForFieldChange(node, "config", 30, 10))
+            m.assertFalse(waitForFieldChange(node, "list", 30, 10))
         end sub
 
         @it("detects when a real Task thread updates a node field")
@@ -127,14 +150,26 @@ namespace tests
             m.assertSubType(m.rumAgent.rumScope, "datadogroku_RumApplicationScope")
         end sub
 
+        @it("detects associative-array field change from initial empty map when Task registers a track")
+        sub _()
+            m.rumAgent = m.createMockedRumAgent(CreateObject("roSGNode", "MockRumScope"))
+            m.rumAgent.uploader.tracks = {}
+
+            m.rumAgent.control = "RUN"
+            m.assertTrue(waitForFieldChange(m.rumAgent.uploader, "tracks", 2000, 10))
+            m.assertNotEmpty(m.rumAgent.uploader.tracks)
+        end sub
+
         '----------------------------------------------------------------
         @describe("waitForDuration")
         '----------------------------------------------------------------
 
-        @it("waits at least the requested duration and returns immediately for non-positive values")
+        @it("waits at least the requested duration and handles boundary values without hanging")
         sub _()
             waitForDuration(0)
             waitForDuration(-10)
+            waitForDuration(1, 0)
+            waitForDuration(1, 1)
 
             timer = CreateObject("roTimespan")
             waitForDuration(50, 10)
