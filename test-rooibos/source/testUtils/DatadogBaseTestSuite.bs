@@ -1,0 +1,195 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' *****************************************************************
+' DatadogBaseTestSuite
+' Extends rooibos.BaseTestSuite with lightweight assertions that
+' Rooibos does not provide out of the box. Use native m.assert*
+' methods everywhere else.
+' *****************************************************************
+
+namespace tests
+    ' Default tolerance for floating-point close-to comparisons.
+    const DEFAULT_EPSILON = 0.0001#
+
+    class DatadogBaseTestSuite extends rooibos.BaseTestSuite
+
+        ' ----------------------------------------------------------------
+        ' Asserts that actual is a number within [min, max] (inclusive).
+        ' @param actual (dynamic) numeric value under test
+        ' @param min (dynamic) inclusive lower bound
+        ' @param max (dynamic) inclusive upper bound
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertInRange(actual as dynamic, min as dynamic, max as dynamic, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isNumber(actual))
+                return m.fail("Expected " + rooibos.common.asString(actual) + " to be a number but was " + type(actual))
+            else if (not rooibos.common.isNumber(min))
+                return m.fail("Expected range min " + rooibos.common.asString(min) + " to be a number but was " + type(min))
+            else if (not rooibos.common.isNumber(max))
+                return m.fail("Expected range max " + rooibos.common.asString(max) + " to be a number but was " + type(max))
+            end if
+
+            if (actual < min or actual > max)
+                actualStr = rooibos.common.asString(actual)
+                rangeStr = "[" + rooibos.common.asString(min) + ", " + rooibos.common.asString(max) + "]"
+                if (msg = "")
+                    msg = "Expected " + actualStr + " to be in range " + rangeStr
+                end if
+                return m.fail(msg, actualStr, rangeStr, true)
+            end if
+
+            return true
+        end function
+
+        ' ----------------------------------------------------------------
+        ' Asserts that actual is within offset of expected (inclusive).
+        ' @param actual (dynamic) numeric value under test
+        ' @param expected (dynamic) expected numeric value
+        ' @param offset (dynamic) allowed absolute difference (default 0.0001)
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertCloseTo(actual as dynamic, expected as dynamic, offset = DEFAULT_EPSILON as dynamic, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isNumber(actual))
+                return m.fail("Expected " + rooibos.common.asString(actual) + " to be a number but was " + type(actual))
+            else if (not rooibos.common.isNumber(expected))
+                return m.fail("Expected target " + rooibos.common.asString(expected) + " to be a number but was " + type(expected))
+            else if (not rooibos.common.isNumber(offset))
+                return m.fail("Expected offset " + rooibos.common.asString(offset) + " to be a number but was " + type(offset))
+            end if
+
+            diff = Abs(actual - expected)
+            if (diff > offset)
+                actualStr = rooibos.common.asString(actual)
+                expectedStr = rooibos.common.asString(expected) + " +/- " + rooibos.common.asString(offset)
+                if (msg = "")
+                    msg = "Expected " + actualStr + " to be close to " + expectedStr + " (diff: " + rooibos.common.asString(diff) + ")"
+                end if
+                return m.fail(msg, actualStr, expectedStr, true)
+            end if
+
+            return true
+        end function
+
+        ' ----------------------------------------------------------------
+        ' Asserts that a file or directory exists at the given path.
+        ' @param path (dynamic) file path string
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertFileExists(path as dynamic, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isString(path))
+                return m.fail("Expected file path " + rooibos.common.asString(path) + " to be a string but was " + type(path))
+            end if
+
+            if (not CreateObject("roFileSystem").Exists(path))
+                if (msg = "")
+                    msg = "Expected file to exist at " + path
+                end if
+                return m.fail(msg, "missing", path, true)
+            end if
+
+            return true
+        end function
+
+        ' ----------------------------------------------------------------
+        ' Asserts that no file or directory exists at the given path.
+        ' @param path (dynamic) file path string
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertFileNotExists(path as dynamic, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isString(path))
+                return m.fail("Expected file path " + rooibos.common.asString(path) + " to be a string but was " + type(path))
+            end if
+
+            if (CreateObject("roFileSystem").Exists(path))
+                if (msg = "")
+                    msg = "Expected file not to exist at " + path
+                end if
+                return m.fail(msg, "exists", "missing", true)
+            end if
+
+            return true
+        end function
+
+        ' ----------------------------------------------------------------
+        ' Asserts that actual matches the given regular expression.
+        ' @param actual (dynamic) string value under test
+        ' @param pattern (dynamic) regex pattern string
+        ' @param flags (string) optional roRegex flags (e.g. "i")
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertMatches(actual as dynamic, pattern as dynamic, flags = "" as string, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isString(actual))
+                return m.fail("Expected " + rooibos.common.asString(actual) + " to be a string but was " + type(actual))
+            else if (not rooibos.common.isString(pattern))
+                return m.fail("Expected regex pattern " + rooibos.common.asString(pattern) + " to be a string but was " + type(pattern))
+            end if
+
+            regex = CreateObject("roRegex", pattern, flags)
+            if (not regex.IsMatch(actual))
+                expectedStr = "/" + pattern + "/" + flags
+                if (msg = "")
+                    msg = "Expected " + chr(34) + actual + chr(34) + " to match " + expectedStr
+                end if
+                return m.fail(msg, actual, expectedStr, true)
+            end if
+
+            return true
+        end function
+
+        ' ----------------------------------------------------------------
+        ' Asserts that actual and expected refer to the same roSGNode instance.
+        ' @param actual (dynamic) node under test
+        ' @param expected (dynamic) expected node instance
+        ' @param msg (string) optional custom failure message
+        ' @return (boolean) true if satisfied
+        ' ----------------------------------------------------------------
+        function assertSameNode(actual as dynamic, expected as dynamic, msg = "" as string) as boolean
+            if (m.currentResult.isFail)
+                return false
+            end if
+
+            if (not rooibos.common.isSGNode(actual))
+                return m.fail("Expected " + rooibos.common.asString(actual) + " to be an roSGNode but was " + type(actual))
+            else if (not rooibos.common.isSGNode(expected))
+                return m.fail("Expected target " + rooibos.common.asString(expected) + " to be an roSGNode but was " + type(expected))
+            end if
+
+            if (not actual.isSameNode(expected))
+                if (msg = "")
+                    msg = "Expected roSGNode(" + actual.subType() + ") to be the same instance as roSGNode(" + expected.subType() + ")"
+                end if
+                return m.fail(msg, "roSGNode/" + actual.subType(), "roSGNode/" + expected.subType(), true)
+            end if
+
+            return true
+        end function
+
+    end class
+end namespace
