@@ -1,0 +1,201 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("fileUtils")
+    class FileUtilsTests extends DatadogBaseTestSuite
+
+        private cleanupPaths = []
+
+        protected override sub beforeEach()
+            m.cleanupPaths = []
+        end sub
+
+        protected override sub afterEach()
+            fs = CreateObject("roFileSystem")
+            for each path in m.cleanupPaths
+                m.deleteRecursive(fs, path)
+            end for
+            m.cleanupPaths = []
+        end sub
+
+        private sub deleteRecursive(fs as object, path as string)
+            if (not fs.Exists(path))
+                return
+            end if
+
+            stat = fs.Stat(path)
+            if (stat <> invalid and stat.type = "directory")
+                entries = fs.GetDirectoryListing(path)
+                if (entries <> invalid)
+                    for each entry in entries
+                        m.deleteRecursive(fs, path + "/" + entry)
+                    end for
+                end if
+            end if
+            fs.Delete(path)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("mkDirs")
+        '----------------------------------------------------------------
+
+        @it("creates a new directory")
+        @params("cachefs")
+        @params("tmp")
+        sub _(volume as string)
+            ' Prefix avoids 1-2 char random names matching substrings of the volume
+            ' (brs-node roPath.Split().parent uses indexOf rather than lastIndexOf).
+            path = volume + ":/dd_dir_" + IG_GetString(16)
+            m.cleanupPaths.push(path)
+            m.assertFileNotExists(path)
+
+            result = datadogroku_mkDirs(path)
+
+            m.assertTrue(result)
+            m.assertFileExists(path)
+        end sub
+
+        @it("succeeds without error when directory already exists")
+        @params("cachefs")
+        @params("tmp")
+        sub _(volume as string)
+            path = volume + ":/dd_dir_" + IG_GetString(16)
+            m.cleanupPaths.push(path)
+            m.assertFileNotExists(path)
+
+            result = datadogroku_mkDirs(path)
+            result2 = datadogroku_mkDirs(path)
+
+            m.assertTrue(result)
+            m.assertTrue(result2)
+            m.assertFileExists(path)
+        end sub
+
+        @it("creates all intermediate parent directories")
+        @params("cachefs")
+        @params("tmp")
+        sub _(volume as string)
+            ' Distinct prefixes ensure no segment is a substring of an earlier segment or volume
+            ' in brs-node roPath.Split().parent.
+            folderNames = [
+                "dd_d1_" + IG_GetString(8),
+                "dd_d2_" + IG_GetString(8),
+                "dd_d3_" + IG_GetString(8),
+                "dd_d4_" + IG_GetString(8)
+            ]
+            m.cleanupPaths.push(volume + ":/" + folderNames[0])
+            path = volume + ":"
+            for each folderName in folderNames
+                path = path + "/" + folderName
+            end for
+            m.assertFileNotExists(path)
+
+            result = datadogroku_mkDirs(path)
+
+            m.assertTrue(result)
+            m.assertFileExists(path)
+        end sub
+
+        @it("returns false and creates nothing for an invalid path")
+        @params("missing_volume_path")
+        @params(":///invalid")
+        @params("foo:/invalid:name")
+        @params("bar:/invalid*name")
+        @params("foo:/invalid|name")
+        @params("bar:/invalid?name")
+        sub _(path as string)
+            ' Note: brs-node implements roPath via JS URL, which percent-encodes <, >, and "
+            ' so roPath.Split().parent returns fullPath and mkDirs recurses infinitely.
+            ' These cases cover both roPath.IsValid() = false and CreateDirectory() = false.
+            m.assertFileNotExists(path)
+
+            result = datadogroku_mkDirs(path)
+
+            m.assertFalse(result)
+            m.assertFileNotExists(path)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("trackFolderPath")
+        '----------------------------------------------------------------
+
+        @it("computes the cachefs folder path for track type and version")
+        sub _()
+            trackType = IG_GetString(8)
+            version = IG_GetInteger(64)
+
+            result = datadogroku_trackFolderPath(trackType, version)
+
+            m.assertEqual(result, "cachefs:/datadog/v" + version.toStr() + "/" + trackType)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("AppendAsciiFile")
+        '----------------------------------------------------------------
+
+        @it("appends text to an existing file")
+        @params("cachefs")
+        @params("tmp")
+        sub _(volume as string)
+            filepath = volume + ":/dd_file_" + IG_GetString(8)
+            m.cleanupPaths.push(filepath)
+            initialText = IG_GetString(8)
+            appendedText = IG_GetString(8)
+            WriteAsciiFile(filepath, initialText)
+
+            result = datadogroku_AppendAsciiFile(filepath, appendedText)
+
+            m.assertTrue(result)
+            m.assertEqual(ReadAsciiFile(filepath), initialText + appendedText)
+        end sub
+
+        @it("appends text to an existing empty file")
+        @params("cachefs")
+        @params("tmp")
+        sub _(volume as string)
+            filepath = volume + ":/dd_file_" + IG_GetString(8)
+            m.cleanupPaths.push(filepath)
+            appendedText = IG_GetString(8)
+            WriteAsciiFile(filepath, "")
+
+            result = datadogroku_AppendAsciiFile(filepath, appendedText)
+
+            m.assertTrue(result)
+            m.assertEqual(ReadAsciiFile(filepath), appendedText)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("strToLong")
+        '----------------------------------------------------------------
+
+        @it("parses decimal strings into longinteger values")
+        sub _()
+            for i = 0 to 100
+                input& = IG_GetLongInteger()
+                input$ = input&.toStr()
+
+                result& = datadogroku_strToLong(input$)
+
+                m.assertEqual(result&, input&)
+            end for
+        end sub
+
+        @it("handles non-numeric strings without crashing")
+        sub _()
+            for i = 0 to 100
+                input$ = IG_GetString(128)
+
+                crashed = false
+                try
+                    datadogroku_strToLong(input$)
+                catch _e
+                    crashed = true
+                end try
+
+                m.assertFalse(crashed)
+            end for
+        end sub
+    end class
+end namespace
