@@ -1,0 +1,128 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("FlagsExposures")
+    class FlagsExposuresTests extends rooibos.BaseTestSuite
+
+        @describe("FlagsExposures")
+
+        @it("WhenLruIsOverCapacity_ThenEvictLeastRecentlyUsed")
+        sub _()
+            cache = datadogroku_flagsLruCreate(2)
+            datadogroku_flagsLruPut(cache, "a", 1)
+            datadogroku_flagsLruPut(cache, "b", 2)
+            m.assertEqual(datadogroku_flagsLruGet(cache, "a"), 1) ' "a" becomes the most recently used
+            datadogroku_flagsLruPut(cache, "c", 3)
+
+            m.assertInvalid(datadogroku_flagsLruGet(cache, "b"))
+            m.assertEqual(datadogroku_flagsLruGet(cache, "a"), 1)
+            m.assertEqual(datadogroku_flagsLruGet(cache, "c"), 3)
+            m.assertArrayCount(cache.entries, 2)
+        end sub
+
+        @it("WhenLruIsUsedManyTimes_ThenQueueStaysBounded")
+        sub _()
+            cache = datadogroku_flagsLruCreate(10)
+            for i = 1 to 500
+                datadogroku_flagsLruPut(cache, "key" + (i mod 20).toStr(), i)
+                datadogroku_flagsLruGet(cache, "key1")
+            end for
+            m.assertArrayCount(cache.entries, 10)
+            m.assertTrue(cache.queue.count() - cache.queueHead <= 80)
+        end sub
+
+        @it("WhenSameExposureTwice_ThenLogOnce")
+        sub _()
+            cache = datadogroku_flagsLruCreate(5000)
+            assignment = FlagsExposuresTest__assignment("on", 1)
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment))
+            m.assertFalse(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment))
+        end sub
+
+        @it("WhenAssignmentChanges_ThenLogAgain")
+        sub _()
+            cache = datadogroku_flagsLruCreate(5000)
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("on", 1)))
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", 1)))
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", 2)))
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", invalid)))
+            m.assertFalse(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("off", invalid)))
+        end sub
+
+        @it("WhenDoLogIsFalse_ThenNeverLog")
+        sub _()
+            cache = datadogroku_flagsLruCreate(5000)
+            m.assertFalse(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", FlagsExposuresTest__assignment("on", 1, false)))
+        end sub
+
+        @it("WhenOtherSubject_ThenLogAgain")
+        sub _()
+            cache = datadogroku_flagsLruCreate(5000)
+            assignment = FlagsExposuresTest__assignment("on", 1)
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "my-flag", assignment))
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-2", "my-flag", assignment))
+            m.assertTrue(datadogroku_flagsShouldLogExposure(cache, "user-1", "other-flag", assignment))
+        end sub
+
+        @it("WhenBuildExposureEvent_ThenMatchExposureSchema")
+        sub _()
+            ' Given
+            context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro" } })
+            timestamp& = 1767225600000&
+
+            ' When
+            event = ParseJson(FormatJson(datadogroku_flagsBuildExposureEvent("my-flag", FlagsExposuresTest__assignment("on", 3), context, timestamp&)))
+
+            ' Then
+            m.assertEqual(event.timestamp, timestamp&)
+            m.assertEqual(event.allocation.key, "alloc")
+            m.assertEqual(event.flag.key, "my-flag")
+            m.assertEqual(event.variant.key, "on")
+            m.assertEqual(event.serial_id, 3)
+            m.assertEqual(event.subject.id, "user-1")
+            m.assertEqual(event.subject.attributes.plan, "pro")
+            m.assertArrayCount(event.features, 1)
+            m.assertEqual(event.features.price, 2)
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: attributes, flags and features named like associative array methods
+        '  When: building an exposure event and aggregating an evaluation
+        '  Then: nothing crashes (a key such as "count" hides the count() method)
+        '----------------------------------------------------------------
+        @it("WhenKeysAreMethodNames_ThenBuildEventsWithoutCrash")
+        sub _()
+            ' Given
+            attributes = { count: 3, keys: "k", clear: true, DoesExist: 1, delete: "d", append: 2 }
+            body = "{""data"":{""attributes"":{""observeFullEvaluationData"":true,""flags"":{""count"":{""allocationKey"":""a"",""variationKey"":""v"",""variationType"":""boolean"",""variationValue"":true,""reason"":""SPLIT"",""doLog"":true,""features"":[{""key"":""count"",""value"":1,""destinations"":[""EXPOSURE"",""EVALUATION""]}]}}}}}"
+            context = datadogroku_flagsNormalizeContext({ targetingKey: "count", attributes: attributes })
+            assignment = datadogroku_flagsParseResponse(body).flags["count"]
+
+            ' When
+            exposure = datadogroku_flagsBuildExposureEvent("count", assignment, context, 1)
+            aggregator = datadogroku_flagsAggregatorCreate()
+            datadogroku_flagsAggregatorRecord(aggregator, "count", assignment, context, invalid, true, 1)
+            rows = datadogroku_flagsAggregatorDrain(aggregator)
+
+            ' Then
+            m.assertEqual(exposure.features["count"], 1)
+            m.assertArrayCount(rows, 1)
+            m.assertEqual(rows[0].context.evaluation["keys"], "k")
+        end sub
+    end class
+end namespace
+
+function FlagsExposuresTest__assignment(variationKey as string, serialId as dynamic, doLog = true as boolean) as object
+    return datadogroku_flagsParseAssignment({
+        allocationKey: "alloc",
+        variationKey: variationKey,
+        variationType: "boolean",
+        variationValue: true,
+        reason: "SPLIT",
+        doLog: doLog,
+        serialId: serialId,
+        features: [{ key: "price", value: 2, destinations: ["EXPOSURE"] }, { key: "hidden", value: 3, destinations: ["EVALUATION"] }]
+    })
+end function

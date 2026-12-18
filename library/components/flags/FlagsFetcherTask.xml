@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 
+Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Copyright 2022-Today Datadog, Inc.
+-->
+<component name="FlagsFetcherTask" extends="Task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://devtools.web.roku.com/schema/RokuSceneGraph.xsd">
+
+    <script type="text/brightscript" uri="pkg:/components/flags/FlagsFetcherTask.bs" />
+
+    <interface>
+        <!-- Maximum duration of one request, in milliseconds -->
+        <field id="requestTimeoutMs" type="integer" value="15000" />
+
+        <!-- Write {seq, url, headers, body} to send a request; a newer request cancels the previous one -->
+        <field id="request" type="assocarray" alwaysNotify="true" />
+        <!-- {seq, status, body, selectionIgnored, failure}; status is 0 when the request failed -->
+        <field id="response" type="assocarray" alwaysNotify="true" />
+    </interface>
+
+</component>
