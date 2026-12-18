@@ -11,22 +11,29 @@
 ' Initialize the component
 ' ----------------------------------------------------------------
 sub init()
-    m.captured = false
+    m.lastRumAgent = invalid
     m.top.observeField("datadogRumAgent", "onRumAgentSet")
 end sub
 
 ' ----------------------------------------------------------------
 ' Records the state of global configuration fields at the moment
-' datadogRumAgent is first published (before the agent is started),
-' then stops observing so later Task field changes do not re-fire it.
+' each distinct datadogRumAgent node is published (before startup).
+'
+' In Roku SceneGraph, observing a type="node" field re-fires whenever
+' fields on the referenced RumAgent Task node change (control, state,
+' rumScope, telemetryScope, writer, addConfigTelemetry). Skipping
+' re-notifications for the same node via isSameNode ignores those
+' expected mutations while still recording any second distinct agent.
 ' ----------------------------------------------------------------
 sub onRumAgentSet()
     rumAgent = m.top.datadogRumAgent
-    if (m.captured or rumAgent = invalid)
+    if (rumAgent = invalid)
         return
     end if
-    m.captured = true
-    m.top.unobserveField("datadogRumAgent")
+    if (m.lastRumAgent <> invalid and rumAgent.isSameNode(m.lastRumAgent))
+        return
+    end if
+    m.lastRumAgent = rumAgent
     recordFieldUpdate("ignoredExitEventsAtRumAgentSet", m.top.getField("datadogIgnoredExitEvents"))
     recordFieldUpdate("traceAgentAtRumAgentSet", m.top.getField("datadogTraceAgent"))
     recordFieldUpdate("rumAgentStateAtRumAgentSet", rumAgent.state)
