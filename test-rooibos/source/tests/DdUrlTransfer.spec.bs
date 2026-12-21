@@ -1,0 +1,738 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("DdUrlTransfer")
+    class DdUrlTransferTests extends DatadogBaseTestSuite
+
+        private function createFakeGlobal(fakeSessionId as string) as object
+            fakeDatadogRumAgent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            fakeSampleRate = IG_GetDouble()
+            fakeId = IG_GetString(8)
+            fakeName = IG_GetString(16)
+            fakeEmail = IG_GetString(32)
+            return {
+                datadogRumContext: {
+                    sessionId: fakeSessionId
+                },
+                datadogRumAgent: fakeDatadogRumAgent,
+                datadogTraceAgent: {
+                    traceSampleRate: fakeSampleRate,
+                    tracingHeaderTypes: ["X-Trace-ID", "X-Request-ID"]
+                },
+                datadogUserInfo: { id: fakeId, name: fakeName, email: fakeEmail }
+            }
+        end function
+
+        private function createTracingGlobal(headerType as string) as object
+            fakeDatadogRumAgent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            return {
+                datadogRumContext: {
+                    sessionId: IG_GetString(16)
+                },
+                datadogRumAgent: fakeDatadogRumAgent,
+                datadogTraceAgent: {
+                    traceSampleRate: 100,
+                    tracingHeaderTypes: [
+                        {
+                            "host": "datadog.com",
+                            "header": headerType
+                        }
+                    ],
+                    traceContextInjection: "sampled"
+                },
+                datadogUserInfo: { id: IG_GetString(8), name: IG_GetString(16), email: IG_GetString(32) }
+            }
+        end function
+
+        private function sampledInTraceRequest(headerType as string) as object
+            ddUrlTransfer = datadogroku_DdUrlTransfer(m.createTracingGlobal(headerType))
+            ddUrlTransfer.SetUrl("https://datadog.com")
+            ddUrlTransfer._traceRequest()
+
+            ' RUM event fields (validated by the backend)
+            m.assertMatches(ddUrlTransfer.traceId, "^[0-9a-f]{32}$", "i")
+            m.assertMatches(ddUrlTransfer.spanId, "^[0-9]+$")
+            return ddUrlTransfer
+        end function
+
+        private sub assertHasSubstring(actual as string, expected as string)
+            m.assertTrue(Instr(1, actual, expected) > 0, "Expected '" + actual + "' to contain substring '" + expected + "'")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("getTracedHeaderTypes")
+        '----------------------------------------------------------------
+
+        @it("returns the header type when the URL host is in the valid host list")
+        sub _()
+            validHosts = []
+            for i = 0 to 10
+                host = IG_GetString(12) + "." + IG_GetString(3)
+                validHosts.Push({ host: host, header: IG_GetOneOf(["b3", "datadog", "b3multi", "tracecontext"]) })
+            end for
+            validHost = validHosts[IG_GetIntegerInRange(0, 10)]
+            url = "https://" + validHost.host + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 1)
+            m.assertEqual(result[0], validHost.header)
+        end sub
+
+        @it("returns the header type when configured with a single matching host")
+        sub _()
+            validHost = IG_GetString(12) + "." + IG_GetString(3)
+            headerType = IG_GetOneOf(["b3", "datadog", "b3multi", "tracecontext"])
+            validHosts = [{ host: validHost, header: headerType }]
+            url = "https://" + validHost + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 1)
+            m.assertEqual(result[0], headerType)
+        end sub
+
+        @it("returns an empty array when the URL host is not in the valid host list")
+        sub _()
+            validHosts = []
+            for i = 0 to 10
+                validHosts.Push({ host: IG_GetString(12) + "." + IG_GetString(3), header: IG_GetOneOf(["b3", "datadog", "b3multi", "tracecontext"]) })
+            end for
+            url = "https://unknown-" + IG_GetString(8) + "." + IG_GetString(2) + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 0)
+        end sub
+
+        @it("returns an empty array when the valid host list is empty")
+        sub _()
+            validHosts = []
+            url = "https://" + IG_GetString(8) + "." + IG_GetString(2) + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 0)
+        end sub
+
+        @it("returns an empty array when the input is not a URL")
+        sub _()
+            validHosts = []
+            for i = 0 to 10
+                validHosts.Push({ host: IG_GetString(12) + "." + IG_GetString(3), header: IG_GetOneOf(["b3", "datadog", "b3multi", "tracecontext"]) })
+            end for
+            url = IG_GetString(64)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 0)
+        end sub
+
+        @it("returns all header types when a host is configured with an array of headers")
+        sub _()
+            validHost = IG_GetString(12) + "." + IG_GetString(3)
+            validHosts = [
+                { host: validHost, header: ["datadog", "tracecontext", "b3", "b3multi"] }
+            ]
+            url = "https://" + validHost + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 4)
+            m.assertEqual(result[0], "datadog")
+            m.assertEqual(result[1], "tracecontext")
+            m.assertEqual(result[2], "b3")
+            m.assertEqual(result[3], "b3multi")
+        end sub
+
+        @it("deduplicates header types configured for the same host")
+        sub _()
+            validHost = IG_GetString(12) + "." + IG_GetString(3)
+            validHosts = [
+                { host: validHost, header: ["datadog", "datadog", "tracecontext"] }
+            ]
+            url = "https://" + validHost + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 2)
+            m.assertEqual(result[0], "datadog")
+            m.assertEqual(result[1], "tracecontext")
+        end sub
+
+        @it("merges and deduplicates header types across multiple matching host entries")
+        sub _()
+            validHost = IG_GetString(12) + "." + IG_GetString(3)
+            validHosts = [
+                { host: validHost, header: "datadog" },
+                { host: validHost, header: ["tracecontext", "datadog"] }
+            ]
+            url = "https://" + validHost + "/" + IG_GetString(16)
+
+            result = datadogroku_getTracedHeaderTypes(url, validHosts)
+
+            m.assertArrayCount(result, 2)
+            m.assertEqual(result[0], "datadog")
+            m.assertEqual(result[1], "tracecontext")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("padLeft")
+        '----------------------------------------------------------------
+
+        @it("pads an empty string to the target length")
+        sub _()
+            length = IG_GetIntegerInRange(10, 20)
+            pad = IG_GetString(1)
+
+            result = datadogroku_padLeft("", length, pad)
+
+            m.assertEqual(Len(result), length)
+            m.assertHasSubstring(result, pad + pad + pad + pad + pad + pad + pad + pad + pad)
+        end sub
+
+        @it("returns the original string when its length equals the target length")
+        sub _()
+            input = IG_GetString(20)
+            length = input.Len()
+            pad = IG_GetString(1)
+
+            result = datadogroku_padLeft(input, length, pad)
+
+            m.assertEqual(result, input)
+        end sub
+
+        @it("returns the original string when its length exceeds the target length")
+        sub _()
+            input = IG_GetString(10) + IG_GetString(10) + IG_GetString(10) + IG_GetString(10)
+            length = Int(input.Len() / 2)
+            pad = IG_GetString(1)
+
+            result = datadogroku_padLeft(input, length, pad)
+
+            m.assertEqual(result, input)
+        end sub
+
+        @it("left-pads a string shorter than the target length")
+        sub _()
+            length = IG_GetIntegerInRange(10, 20)
+            pad = IG_GetString(1)
+            input = IG_GetString(IG_GetIntegerInRange(1, length - 1))
+
+            result = datadogroku_padLeft(input, length, pad)
+
+            m.assertEqual(Len(result), length)
+            m.assertHasSubstring(result, pad + input)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("ID generation and formatting")
+        '----------------------------------------------------------------
+
+        @it("generates a trace ID with valid 32-char hex, decimal low part, and 16-char hex high part")
+        sub _()
+            traceId = datadogroku_generateTraceId()
+
+            m.assertMatches(traceId.hex, "^[0-9a-f]{32}$", "i")
+            m.assertMatches(traceId.lowDecimal, "^[0-9]+$")
+            m.assertMatches(traceId.highHex, "^[0-9a-f]{16}$", "i")
+            ' the full hex id always ends with the low 64 bits and starts with the high 64 bits
+            m.assertMatches(traceId.hex, "^" + traceId.highHex + "[0-9a-f]{16}$", "i")
+        end sub
+
+        @it("generates a span ID with valid decimal and 16-char padded hex forms")
+        sub _()
+            spanId = datadogroku_generateSpanId()
+
+            m.assertMatches(spanId.decimal, "^[0-9]+$")
+            m.assertMatches(spanId.hex, "^[0-9a-f]{16}$", "i")
+        end sub
+
+        @it("prints 128-bit IDs to decimal and hexadecimal strings including zero")
+        sub _()
+            ' some special cases / Decimal
+            decRadix = 10
+            m.assertEqual(datadogroku_printIdToString(0, 0, 0, 42, decRadix), "42")
+            m.assertEqual(datadogroku_printIdToString(0, 0, 16, 0, decRadix), "68719476736")
+            m.assertEqual(datadogroku_printIdToString(0, 815, 0, 0, decRadix), "15034096420073284567040")
+            m.assertEqual(datadogroku_printIdToString(23, 0, 13, 0, decRadix), "1822247737828079764707345432576")
+
+            ' some special cases / Hexadecimal
+            hexRadix = 16
+            m.assertEqual(datadogroku_printIdToString(0, 0, 0, 42, hexRadix), "2a")
+            m.assertEqual(datadogroku_printIdToString(0, 0, 16, 0, hexRadix), "1000000000")
+            m.assertEqual(datadogroku_printIdToString(0, 815, 0, 0, hexRadix), "32f0000000000000000")
+            m.assertEqual(datadogroku_printIdToString(23, 0, 0, 0, hexRadix), "17000000000000000000000000")
+
+            ' a zero value must render as "0", not an empty string, in any radix
+            m.assertEqual(datadogroku_printIdToString(0, 0, 0, 0, decRadix), "0")
+            m.assertEqual(datadogroku_printIdToString(0, 0, 0, 0, hexRadix), "0")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("tracing header injection and deletion")
+        '----------------------------------------------------------------
+
+        @it("adds session.id baggage header when adding sampled-in headers")
+        sub _()
+            fakeSessionId = IG_GetString(32)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            fakeHeaderType = IG_GetOneOf(["b3", "datadog", "b3multi", "tracecontext"])
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledInHeaders([fakeHeaderType], fakeSessionId)
+
+            resultList = ddUrlTransfer.GetHeader("baggage")
+            m.assertArrayCount(resultList, 1)
+            m.assertEqual(resultList[0], "session.id=" + fakeSessionId)
+        end sub
+
+        @it("deletes only session.id from baggage header when deleting tracing headers")
+        sub _()
+            fakeSessionId = IG_GetString(32)
+            fake3rdBaggage = IG_GetString(32)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.AddHeader("baggage", "session.id=" + fakeSessionId)
+            ddUrlTransfer.AddHeader("baggage", fake3rdBaggage)
+
+            ddUrlTransfer._deleteTracingHeaders()
+
+            resultList = ddUrlTransfer.GetHeader("baggage")
+            m.assertArrayCount(resultList, 1)
+            m.assertEqual(resultList[0], fake3rdBaggage)
+        end sub
+
+        @it("deletes all Datadog, B3, and W3C tracing headers")
+        sub _()
+            fakeSessionId = IG_GetString(32)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.AddHeader("x-datadog-trace-id", IG_GetString(32))
+            ddUrlTransfer.AddHeader("x-datadog-parent-id", IG_GetString(32))
+            ddUrlTransfer.AddHeader("x-datadog-sampling-priority", IG_GetString(32))
+            ddUrlTransfer.AddHeader("x-datadog-origin", IG_GetString(32))
+            ddUrlTransfer.AddHeader("x-datadog-tags", IG_GetString(32))
+            ddUrlTransfer.AddHeader("b3", IG_GetString(32))
+            ddUrlTransfer.AddHeader("X-B3-TraceId", IG_GetString(32))
+            ddUrlTransfer.AddHeader("X-B3-SpanId", IG_GetString(32))
+            ddUrlTransfer.AddHeader("X-B3-Sampled", IG_GetString(32))
+            ddUrlTransfer.AddHeader("traceparent", IG_GetString(32))
+            ddUrlTransfer.AddHeader("tracestate", IG_GetString(32))
+
+            ddUrlTransfer._deleteTracingHeaders()
+
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-trace-id"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-parent-id"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-sampling-priority"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-origin"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-tags"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("b3"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-TraceId"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-SpanId"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-Sampled"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("traceparent"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("tracestate"), 0)
+        end sub
+
+        @it("injects all sampled-in header types sharing a single trace context")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledInHeaders(["datadog", "tracecontext", "b3", "b3multi"], fakeSessionId)
+
+            ' the baggage session id is only added once, regardless of the number of header types
+            m.assertArrayCount(ddUrlTransfer.GetHeader("baggage"), 1)
+            m.assertEqual(ddUrlTransfer.GetHeader("baggage")[0], "session.id=" + fakeSessionId)
+
+            ' datadog headers
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-trace-id"), 1)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-parent-id"), 1)
+            m.assertEqual(ddUrlTransfer.GetHeader("x-datadog-sampling-priority")[0], "1")
+            m.assertEqual(ddUrlTransfer.GetHeader("x-datadog-origin")[0], "rum")
+
+            ' tracecontext headers
+            m.assertArrayCount(ddUrlTransfer.GetHeader("traceparent"), 1)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("tracestate"), 1)
+
+            ' b3 single + b3 multi headers
+            m.assertArrayCount(ddUrlTransfer.GetHeader("b3"), 1)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-TraceId"), 1)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-SpanId"), 1)
+            m.assertEqual(ddUrlTransfer.GetHeader("X-B3-Sampled")[0], "1")
+
+            ' every format shares the same trace and span ids
+            m.assertMatches(ddUrlTransfer.traceId, "^[0-9a-f]+$", "i")
+            m.assertMatches(ddUrlTransfer.spanId, "^[0-9]+$")
+            ' X-B3-TraceId must be exactly 32 hex chars (zero-padded per B3 spec) and contain the traceId
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-TraceId")[0], "^[0-9a-f]{32}$", "i")
+            m.assertHasSubstring(ddUrlTransfer.GetHeader("X-B3-TraceId")[0], ddUrlTransfer.traceId)
+            ' X-B3-SpanId must be exactly 16 hex chars (zero-padded per B3 spec)
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-SpanId")[0], "^[0-9a-f]{16}$", "i")
+            m.assertHasSubstring(ddUrlTransfer.GetHeader("traceparent")[0], ddUrlTransfer.traceId)
+            m.assertHasSubstring(ddUrlTransfer.GetHeader("b3")[0], ddUrlTransfer.traceId)
+            m.assertEqual(ddUrlTransfer.GetHeader("x-datadog-parent-id")[0], ddUrlTransfer.spanId)
+        end sub
+
+        @it("injects all sampled-out header types and leaves traceId and spanId invalid")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledOutHeaders(["datadog", "tracecontext", "b3", "b3multi"])
+
+            m.assertEqual(ddUrlTransfer.GetHeader("x-datadog-sampling-priority")[0], "0")
+            m.assertEqual(ddUrlTransfer.GetHeader("b3")[0], "0")
+            m.assertEqual(ddUrlTransfer.GetHeader("X-B3-Sampled")[0], "0")
+            m.assertArrayCount(ddUrlTransfer.GetHeader("traceparent"), 1)
+            m.assertInvalid(ddUrlTransfer.traceId)
+            m.assertInvalid(ddUrlTransfer.spanId)
+        end sub
+
+        @it("leaves traceId and spanId invalid when only an unknown header type is requested")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledInHeaders(["custom_unknown_type"], fakeSessionId)
+
+            m.assertInvalid(ddUrlTransfer.traceId)
+            m.assertInvalid(ddUrlTransfer.spanId)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-trace-id"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("b3"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("X-B3-TraceId"), 0)
+            m.assertArrayCount(ddUrlTransfer.GetHeader("traceparent"), 0)
+        end sub
+
+        @it("does not duplicate x-datadog-tags when reusing DdUrlTransfer for two requests")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledInHeaders(["datadog"], fakeSessionId)
+            ddUrlTransfer._addSampledInHeaders(["datadog"], fakeSessionId)
+
+            m.assertArrayCount(ddUrlTransfer.GetHeader("x-datadog-tags"), 1)
+        end sub
+
+        @it("zero-pads X-B3-TraceId and X-B3-SpanId per the B3 multi-header spec")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ddUrlTransfer._addSampledInHeaders(["b3multi"], fakeSessionId)
+
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-TraceId")[0], "^[0-9a-f]{32}$", "i")
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-SpanId")[0], "^[0-9a-f]{16}$", "i")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("_traceRequest")
+        '----------------------------------------------------------------
+
+        @it("adds baggage session.id header when request is sampled in")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeDatadogRumAgent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            fakeId = IG_GetInteger()
+            fakeName = IG_GetString(16)
+            fakeEmail = IG_GetString(32)
+            fakeGlobal = {
+                datadogRumContext: {
+                    sessionId: fakeSessionId
+                },
+                datadogRumAgent: fakeDatadogRumAgent,
+                datadogTraceAgent: {
+                    traceSampleRate: 100,
+                    tracingHeaderTypes: [
+                        {
+                            "host": "datadog.com",
+                            "header": "datadog"
+                        }
+                    ],
+                    traceContextInjection: "sampled"
+                },
+                datadogUserInfo: { id: fakeId, name: fakeName, email: fakeEmail }
+            }
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetUrl("https://datadog.com")
+            ddUrlTransfer.SetTraceSampleRate(100)
+
+            ddUrlTransfer._traceRequest()
+
+            result = ddUrlTransfer.GetHeader("baggage")
+            m.assertArrayCount(result, 1)
+            m.assertEqual(result[0], "session.id=" + fakeSessionId)
+        end sub
+
+        @it("produces valid event IDs and wire headers when sampled in with datadog header type")
+        sub _()
+            ddUrlTransfer = m.sampledInTraceRequest("datadog")
+
+            m.assertMatches(ddUrlTransfer.GetHeader("x-datadog-trace-id")[0], "^[0-9]+$")
+            m.assertEqual(ddUrlTransfer.GetHeader("x-datadog-parent-id")[0], ddUrlTransfer.spanId)
+            m.assertMatches(ddUrlTransfer.GetHeader("x-datadog-tags")[0], "^_dd.p.tid=[0-9a-f]{16}$", "i")
+        end sub
+
+        @it("produces valid event IDs and wire header when sampled in with b3 header type")
+        sub _()
+            ddUrlTransfer = m.sampledInTraceRequest("b3")
+
+            m.assertMatches(ddUrlTransfer.GetHeader("b3")[0], "^[0-9a-f]{32}-[0-9a-f]{16}-1$", "i")
+        end sub
+
+        @it("produces valid event IDs and wire headers when sampled in with b3multi header type")
+        sub _()
+            ddUrlTransfer = m.sampledInTraceRequest("b3multi")
+
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-TraceId")[0], "^[0-9a-f]{32}$", "i")
+            m.assertMatches(ddUrlTransfer.GetHeader("X-B3-SpanId")[0], "^[0-9a-f]{16}$", "i")
+        end sub
+
+        @it("produces valid event IDs and wire header when sampled in with tracecontext header type")
+        sub _()
+            ddUrlTransfer = m.sampledInTraceRequest("tracecontext")
+
+            m.assertMatches(ddUrlTransfer.GetHeader("traceparent")[0], "^00-[0-9a-f]{32}-[0-9a-f]{16}-01$", "i")
+        end sub
+
+        @it("injects sampled-out header when sampled out and traceContextInjection is all")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeDatadogRumAgent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            fakeId = IG_GetInteger()
+            fakeName = IG_GetString(16)
+            fakeEmail = IG_GetString(32)
+            fakeGlobal = {
+                datadogRumContext: {
+                    sessionId: fakeSessionId
+                },
+                datadogRumAgent: fakeDatadogRumAgent,
+                datadogTraceAgent: {
+                    traceSampleRate: 0,
+                    tracingHeaderTypes: [
+                        {
+                            "host": "datadog.com",
+                            "header": "datadog"
+                        }
+                    ],
+                    traceContextInjection: "all"
+                },
+                datadogUserInfo: { id: fakeId, name: fakeName, email: fakeEmail }
+            }
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetUrl("https://datadog.com")
+
+            ddUrlTransfer._traceRequest()
+
+            result = ddUrlTransfer.GetHeader("x-datadog-sampling-priority")
+            m.assertArrayCount(result, 1)
+            m.assertEqual(result[0], "0")
+        end sub
+
+        @it("omits tracing headers when sampled out and traceContextInjection is sampled")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeDatadogRumAgent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            fakeId = IG_GetInteger()
+            fakeName = IG_GetString(16)
+            fakeEmail = IG_GetString(32)
+            fakeGlobal = {
+                datadogRumContext: {
+                    sessionId: fakeSessionId
+                },
+                datadogRumAgent: fakeDatadogRumAgent,
+                datadogTraceAgent: {
+                    traceSampleRate: 0,
+                    tracingHeaderTypes: [
+                        {
+                            "host": "datadog.com",
+                            "header": "datadog"
+                        }
+                    ],
+                    traceContextInjection: "sampled"
+                },
+                datadogUserInfo: { id: fakeId, name: fakeName, email: fakeEmail }
+            }
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetUrl("https://datadog.com")
+
+            ddUrlTransfer._traceRequest()
+
+            result = ddUrlTransfer.GetHeader("x-datadog-sampling-priority")
+            m.assertArrayCount(result, 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("deterministic sampling and _isSampledIn")
+        '----------------------------------------------------------------
+
+        @it("parses the last 48 bits of a valid UUID")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ' Last segment "000000000001" = 1
+            result& = ddUrlTransfer._parseUuidLastSegment("00000000-0000-4000-8000-000000000001")
+            m.assertEqual(result&, 1&)
+
+            ' Last segment "0000deadbeef" = 0xdeadbeef = 3735928559
+            result2& = ddUrlTransfer._parseUuidLastSegment("00000000-0000-4000-8000-0000deadbeef")
+            m.assertEqual(result2&, 3735928559&)
+        end sub
+
+        @it("returns zero when parsing an invalid UUID with fewer than 5 segments")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            result& = ddUrlTransfer._parseUuidLastSegment("not-a-valid")
+
+            m.assertEqual(result&, 0&)
+        end sub
+
+        @it("always returns false from _isDeterministicSampledIn when sampleRate is 0")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            fakeSeed& = IG_GetInteger()
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(fakeSeed&, 0))
+        end sub
+
+        @it("always returns true from _isDeterministicSampledIn when sampleRate is 100")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            fakeSeed& = IG_GetInteger()
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(fakeSeed&, 100))
+        end sub
+
+        @it("matches Android and backend Knuth sampling on hardcoded fixtures")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+
+            ' Seeds are taken from Android's DeterministicSamplerTest hardcoded fixtures.
+            ' Rates are integers (wider intervals) around the same mathematical boundaries.
+            ' Android uses float rates (e.g. 55.9f/56.0f); Roku uses the nearest integers.
+
+            ' Seed boundary at ~55.95%: 55% -> false, 56% -> true
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(4815162342&, 55.0))
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(4815162342&, 56.0))
+
+            ' Seed boundary at ~90.55%: 90% -> false, 91% -> true
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(1415926535897932384&, 90.0))
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(1415926535897932384&, 91.0))
+
+            ' Seed boundary at ~7.45%: 7% -> false, 8% -> true
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(718281828459045235&, 7.0))
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(718281828459045235&, 8.0))
+
+            ' Seed boundary at ~32.15%: 32% -> false, 33% -> true
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(41421356237309504&, 32.0))
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(41421356237309504&, 33.0))
+
+            ' Seed boundary at ~68.25%: 68% -> false, 69% -> true
+            m.assertFalse(ddUrlTransfer._isDeterministicSampledIn(6180339887498948482&, 68.0))
+            m.assertTrue(ddUrlTransfer._isDeterministicSampledIn(6180339887498948482&, 69.0))
+        end sub
+
+        @it("returns true from _isSampledIn when traceSampleRate is 100")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetTraceSampleRate(100)
+
+            m.assertTrue(ddUrlTransfer._isSampledIn(fakeSessionId))
+        end sub
+
+        @it("returns false from _isSampledIn when traceSampleRate is 0")
+        sub _()
+            fakeSessionId = IG_GetString(16)
+            fakeGlobal = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetTraceSampleRate(0)
+
+            m.assertFalse(ddUrlTransfer._isSampledIn(fakeSessionId))
+        end sub
+
+        @it("returns a consistent deterministic decision across instances sharing a session ID")
+        sub _()
+            fakeSessionId = IG_GetString(8) + "-" + IG_GetString(4) + "-" + IG_GetString(4) + "-" + IG_GetString(4) + "-" + IG_GetString(12)
+
+            fakeGlobal1 = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer1 = datadogroku_DdUrlTransfer(fakeGlobal1)
+            ddUrlTransfer1.SetTraceSampleRate(50)
+
+            fakeGlobal2 = m.createFakeGlobal(fakeSessionId)
+            ddUrlTransfer2 = datadogroku_DdUrlTransfer(fakeGlobal2)
+            ddUrlTransfer2.SetTraceSampleRate(50)
+
+            m.assertEqual(ddUrlTransfer2._isSampledIn(fakeSessionId), ddUrlTransfer1._isSampledIn(fakeSessionId))
+        end sub
+
+        @it("falls back to random sampling when there is no active session")
+        sub _()
+            fakeGlobal = m.createFakeGlobal("")
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetTraceSampleRate(50)
+
+            result = ddUrlTransfer._isSampledIn("")
+
+            m.assertNotInvalid(result)
+            m.assertTrue(rooibos.common.isBoolean(result))
+        end sub
+
+        @it("returns true when there is no active session and traceSampleRate is 100")
+        sub _()
+            fakeGlobal = m.createFakeGlobal("")
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetTraceSampleRate(100)
+
+            m.assertTrue(ddUrlTransfer._isSampledIn(""))
+        end sub
+
+        @it("returns false when there is no active session and traceSampleRate is 0")
+        sub _()
+            fakeGlobal = m.createFakeGlobal("")
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            ddUrlTransfer.SetTraceSampleRate(0)
+
+            m.assertFalse(ddUrlTransfer._isSampledIn(""))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("InitClientCertificates")
+        '----------------------------------------------------------------
+
+        @it("does not delegate to roUrlTransfer and returns false")
+        sub _()
+            fakeGlobal = m.createFakeGlobal(IG_GetString(16))
+            ddUrlTransfer = datadogroku_DdUrlTransfer(fakeGlobal)
+            spyRoUrlTransfer = {
+                initClientCertificatesCalled: false,
+                InitClientCertificates: function() as boolean
+                    m.initClientCertificatesCalled = true
+                    return true
+                end function
+            }
+            ddUrlTransfer.roUrlTransfer = spyRoUrlTransfer
+
+            result = ddUrlTransfer.InitClientCertificates()
+
+            m.assertFalse(result)
+            m.assertFalse(spyRoUrlTransfer.initClientCertificatesCalled)
+        end sub
+    end class
+end namespace
