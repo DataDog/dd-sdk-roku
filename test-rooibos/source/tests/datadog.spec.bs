@@ -1,0 +1,351 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("datadog")
+    class DatadogTests extends DatadogBaseTestSuite
+
+        private fakeGlobal = invalid
+
+        protected override sub beforeEach()
+            m.fakeGlobal = CreateObject("roSGNode", "ContentNode")
+        end sub
+
+        protected override sub afterEach()
+            if (m.fakeGlobal <> invalid)
+                rumAgent = m.fakeGlobal.getField("datadogRumAgent")
+                m.stopTaskIfRunning(rumAgent)
+                if (rumAgent <> invalid and rumAgent.hasField("writer"))
+                    m.stopTaskIfRunning(rumAgent.writer)
+                end if
+                m.stopTaskIfRunning(m.fakeGlobal.getField("datadogUploader"))
+                m.fakeGlobal = invalid
+            end if
+        end sub
+
+        private sub stopTaskIfRunning(node as dynamic)
+            if (node <> invalid and node.hasField("control"))
+                node.control = "STOP"
+                waitForTaskStop(node, 1000)
+            end if
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("channel metadata")
+        '----------------------------------------------------------------
+
+        @it("sanitizes the channel service name from the manifest")
+        sub _()
+            serviceName = datadogroku_channelServiceName()
+
+            m.assertEqual(serviceName, "datadog__test-channel__42.1/k_")
+        end sub
+
+        @it("reads the channel version from the manifest")
+        sub _()
+            version = datadogroku_channelVersion()
+
+            m.assertEqual(version, "4.8.15")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("getEndpoint")
+        '----------------------------------------------------------------
+
+        @it("returns the intake endpoint for known sites")
+        @params("us1", "https://browser-intake-datadoghq.com")
+        @params("us3", "https://browser-intake-us3-datadoghq.com")
+        @params("us5", "https://browser-intake-us5-datadoghq.com")
+        @params("eu1", "https://browser-intake-datadoghq.eu")
+        @params("ap1", "https://browser-intake-ap1-datadoghq.com")
+        @params("ap2", "https://browser-intake-ap2-datadoghq.com")
+        @params("uk1", "https://browser-intake-uk1-datadoghq.com")
+        @params("staging", "https://browser-intake-datad0g.com")
+        sub _(site as dynamic, expectedEndpoint as string)
+            endpoint = datadogroku_getEndpoint(site)
+
+            m.assertEqual(endpoint, expectedEndpoint)
+        end sub
+
+        @it("returns an empty string for an unknown site")
+        sub _()
+            site = "unknown-" + IG_GetString(8)
+
+            endpoint = datadogroku_getEndpoint(site)
+
+            m.assertEqual(endpoint, "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("initialize configuration")
+        '----------------------------------------------------------------
+
+        @it("sets RUM agent configuration and context in global")
+        sub _()
+            randomClientToken = IG_GetString(16)
+            randomAppId = IG_GetString(16)
+            randomSite = "us1"
+            randomEnv = IG_GetString(16)
+            randomSessionRate = IG_GetInteger()
+            randomService = IG_GetString(16)
+            randomVersion = IG_GetString(8) + "." + IG_GetString(8) + "." + IG_GetString(8)
+            randomTraceRate = IG_GetInteger()
+            randomHost = IG_GetString(16)
+            randomHeader = IG_GetString(16)
+
+            configuration = {
+                clientToken: randomClientToken,
+                applicationId: randomAppId,
+                site: randomSite,
+                env: randomEnv,
+                sessionSampleRate: randomSessionRate,
+                service: randomService,
+                version: randomVersion,
+                traceSampleRate: randomTraceRate,
+                tracingHeaderTypes: [{
+                    host: randomHost,
+                    header: randomHeader
+                }]
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualDatadogRumAgent = m.fakeGlobal.getField("datadogRumAgent")
+            m.assertEqual(actualDatadogRumAgent.site, randomSite)
+            m.assertEqual(actualDatadogRumAgent.env, randomEnv)
+            m.assertEqual(actualDatadogRumAgent.applicationId, randomAppId)
+            m.assertEqual(actualDatadogRumAgent.service, randomService)
+            m.assertEqual(actualDatadogRumAgent.version, randomVersion)
+            m.assertEqual(actualDatadogRumAgent.sessionSampleRate, randomSessionRate)
+            m.assertNotEmpty(actualDatadogRumAgent.instanceId)
+            rumContext = m.fakeGlobal.getField("datadogRumContext")
+            m.assertEqual(rumContext.instanceId, actualDatadogRumAgent.instanceId)
+        end sub
+
+        @it("sets Logs agent configuration in global")
+        sub _()
+            randomClientToken = IG_GetString(16)
+            randomAppId = IG_GetString(16)
+            randomSite = "us1"
+            randomEnv = IG_GetString(16)
+            randomService = IG_GetString(16)
+
+            configuration = {
+                clientToken: randomClientToken,
+                applicationId: randomAppId,
+                site: randomSite,
+                env: randomEnv,
+                service: randomService
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualLogsAgent = m.fakeGlobal.getField("datadogLogsAgent")
+            m.assertEqual(actualLogsAgent.site, randomSite)
+            m.assertEqual(actualLogsAgent.service, randomService)
+            m.assertEqual(actualLogsAgent.env, randomEnv)
+        end sub
+
+        @it("sets uploader clientToken in global")
+        sub _()
+            randomClientToken = IG_GetString(16)
+            randomAppId = IG_GetString(16)
+            randomSite = "us1"
+            randomEnv = IG_GetString(16)
+            randomService = IG_GetString(16)
+
+            configuration = {
+                clientToken: randomClientToken,
+                applicationId: randomAppId,
+                site: randomSite,
+                env: randomEnv,
+                service: randomService
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualUploader = m.fakeGlobal.getField("datadogUploader")
+            m.assertEqual(actualUploader.clientToken, randomClientToken)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("initialize ignoredExitEvents")
+        '----------------------------------------------------------------
+
+        @it("sets the default ignored exit events when none are configured")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16)
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualIgnoredExitEvents = m.fakeGlobal.getField("datadogIgnoredExitEvents")
+            m.assertNotInvalid(actualIgnoredExitEvents)
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_UNKNOWN")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_POWER_MODE")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_IDLE_AUTO_EXIT")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_DIAL_DELETE")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_USER_KILL")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_USER_NAV")
+        end sub
+
+        @it("sets custom ignored exit events in global")
+        sub _()
+            customIgnoredExitEvents = ["EXIT_USER_KILL", "EXIT_USER_NAV", "EXIT_BRIGHTSCRIPT_CRASH"]
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16),
+                ignoredExitEvents: customIgnoredExitEvents
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualIgnoredExitEvents = m.fakeGlobal.getField("datadogIgnoredExitEvents")
+            m.assertNotInvalid(actualIgnoredExitEvents)
+            m.assertArrayCount(actualIgnoredExitEvents, 3)
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_USER_KILL")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_USER_NAV")
+            m.assertArrayContains(actualIgnoredExitEvents, "EXIT_BRIGHTSCRIPT_CRASH")
+        end sub
+
+        @it("stores an empty ignored exit events list as-is in global")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16),
+                ignoredExitEvents: []
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualIgnoredExitEvents = m.fakeGlobal.getField("datadogIgnoredExitEvents")
+            m.assertNotInvalid(actualIgnoredExitEvents)
+            m.assertArrayCount(actualIgnoredExitEvents, 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("singleton publication and idempotency")
+        '----------------------------------------------------------------
+
+        @it("reuses existing singletons when initialize is called twice")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16),
+                service: IG_GetString(16)
+            }
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+            firstUploader = m.fakeGlobal.getField("datadogUploader")
+            firstRumAgent = m.fakeGlobal.getField("datadogRumAgent")
+            firstLogsAgent = m.fakeGlobal.getField("datadogLogsAgent")
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+            secondUploader = m.fakeGlobal.getField("datadogUploader")
+            secondRumAgent = m.fakeGlobal.getField("datadogRumAgent")
+            secondLogsAgent = m.fakeGlobal.getField("datadogLogsAgent")
+
+            m.assertSameNode(firstUploader, secondUploader)
+            m.assertSameNode(firstRumAgent, secondRumAgent)
+            m.assertSameNode(firstLogsAgent, secondLogsAgent)
+        end sub
+
+        @it("keeps a pre-existing uploader when initialize is called")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16)
+            }
+            sentinelUploader = CreateObject("roSGNode", "ContentNode")
+            m.fakeGlobal.addFields({ datadogUploader: sentinelUploader })
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            m.assertSameNode(m.fakeGlobal.getField("datadogUploader"), sentinelUploader)
+        end sub
+
+        @it("keeps a pre-existing RUM agent when initialize is called")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16)
+            }
+            sentinelRumAgent = CreateObject("roSGNode", "ContentNode")
+            m.fakeGlobal.addFields({ datadogRumAgent: sentinelRumAgent })
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            m.assertSameNode(m.fakeGlobal.getField("datadogRumAgent"), sentinelRumAgent)
+        end sub
+
+        @it("keeps a pre-existing Logs agent when initialize is called")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16)
+            }
+            sentinelLogsAgent = CreateObject("roSGNode", "ContentNode")
+            m.fakeGlobal.addFields({ datadogLogsAgent: sentinelLogsAgent })
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            m.assertSameNode(m.fakeGlobal.getField("datadogLogsAgent"), sentinelLogsAgent)
+        end sub
+
+        @it("publishes into empty slot, keeps occupied slot, and assigns existing invalid field")
+        sub _()
+            nodeA = CreateObject("roSGNode", "ContentNode")
+            nodeB = CreateObject("roSGNode", "ContentNode")
+
+            emptyGlobal = CreateObject("roSGNode", "ContentNode")
+            claimed = datadogroku_publishGlobalSingleton(emptyGlobal, "slot", nodeA)
+
+            kept = datadogroku_publishGlobalSingleton(emptyGlobal, "slot", nodeB)
+
+            existingFieldGlobal = CreateObject("roSGNode", "ContentNode")
+            existingFieldGlobal.addField("slot", "node", false)
+            assigned = datadogroku_publishGlobalSingleton(existingFieldGlobal, "slot", nodeA)
+
+            m.assertSameNode(claimed, nodeA)
+            m.assertSameNode(kept, nodeA)
+            m.assertSameNode(emptyGlobal.getField("slot"), nodeA)
+            m.assertSameNode(assigned, nodeA)
+            m.assertSameNode(existingFieldGlobal.getField("slot"), nodeA)
+        end sub
+
+        @it("assigns a real uploader when datadogUploader field already exists as invalid")
+        sub _()
+            configuration = {
+                clientToken: IG_GetString(16),
+                applicationId: IG_GetString(16),
+                site: "us1",
+                env: IG_GetString(16)
+            }
+            m.fakeGlobal.addField("datadogUploader", "node", false)
+
+            datadogroku_initialize(configuration, m.fakeGlobal)
+
+            actualUploader = m.fakeGlobal.getField("datadogUploader")
+            m.assertNotInvalid(actualUploader)
+            m.assertEqual(actualUploader.clientToken, configuration.clientToken)
+        end sub
+
+    end class
+end namespace
