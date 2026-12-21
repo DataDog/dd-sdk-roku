@@ -1,0 +1,196 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("itemGenerator")
+    class ItemGeneratorTests extends DatadogBaseTestSuite
+
+        '----------------------------------------------------------------
+        @describe("IG_GetBoolean")
+        '----------------------------------------------------------------
+
+        @it("returns a boolean value")
+        sub _()
+            for i = 1 to 20
+                value = IG_GetBoolean()
+                m.assertTrue(rooibos.common.isBoolean(value))
+            end for
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetInteger")
+        '----------------------------------------------------------------
+
+        @it("returns integers within [1, seed]")
+        sub _()
+            for i = 1 to 30
+                m.assertInRange(IG_GetInteger(10), 1, 10)
+            end for
+            m.assertInRange(IG_GetInteger(), 1, 100)
+        end sub
+
+        @it("returns 0 when seed is zero or negative")
+        @params(0)
+        @params(-5)
+        sub _(seed as integer)
+            m.assertEqual(IG_GetInteger(seed), 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetIntegerInRange")
+        '----------------------------------------------------------------
+
+        @it("returns integers within [min, max] inclusive")
+        sub _()
+            for i = 1 to 30
+                m.assertInRange(IG_GetIntegerInRange(508, 599), 508, 599)
+                m.assertInRange(IG_GetIntegerInRange(-10, -5), -10, -5)
+            end for
+        end sub
+
+        @it("returns min when min equals or exceeds max")
+        @params(42, 42, 42)
+        @params(10, 5, 10)
+        sub _(minVal as integer, maxVal as integer, expected as integer)
+            m.assertEqual(IG_GetIntegerInRange(minVal, maxVal), expected)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetLongInteger")
+        '----------------------------------------------------------------
+
+        @it("returns a positive longinteger")
+        sub _()
+            for i = 1 to 10
+                value = IG_GetLongInteger()
+                m.assertTrue(rooibos.common.isLongInteger(value))
+                m.assertTrue(value > 0&)
+            end for
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetFloat and IG_GetDouble")
+        '----------------------------------------------------------------
+
+        @it("returns a float in [0, 1)")
+        sub _()
+            for i = 1 to 10
+                value = IG_GetFloat()
+                m.assertTrue(rooibos.common.isFloat(value))
+                m.assertTrue(value >= 0.0 and value < 1.0)
+            end for
+        end sub
+
+        @it("returns a double in [0, 1)")
+        sub _()
+            for i = 1 to 10
+                value = IG_GetDouble()
+                m.assertTrue(rooibos.common.isDouble(value))
+                m.assertTrue(value >= 0.0# and value < 1.0#)
+            end for
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetString")
+        '----------------------------------------------------------------
+
+        @it("returns alphanumeric strings with length in [1, seed]")
+        sub _()
+            for i = 1 to 20
+                value = IG_GetString(16)
+                m.assertInRange(Len(value), 1, 16)
+                m.assertMatches(value, "^[0-9A-Za-z]+$")
+            end for
+        end sub
+
+        @it("returns empty string when seed is zero or negative")
+        @params(0)
+        @params(-3)
+        sub _(seed as integer)
+            m.assertEqual(IG_GetString(seed), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetOneOf")
+        '----------------------------------------------------------------
+
+        @it("picks an element from the given array")
+        sub _()
+            candidates = ["us1", "us3", "us5", "eu1"]
+            for i = 1 to 20
+                picked = IG_GetOneOf(candidates)
+                m.assertArrayContains(candidates, picked)
+            end for
+        end sub
+
+        @it("returns invalid for empty or invalid input")
+        sub _()
+            m.assertInvalid(IG_GetOneOf([]))
+            m.assertInvalid(IG_GetOneOf(invalid))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetArray")
+        '----------------------------------------------------------------
+
+        @it("generates typed items from a schema array")
+        sub _()
+            result = IG_GetArray(["string", "integer", "float", "double", "longinteger", "boolean", { name: "string", count: "int" }])
+
+            m.assertArrayCount(result, 7)
+            m.assertTrue(rooibos.common.isString(result[0]))
+            m.assertTrue(rooibos.common.isInteger(result[1]))
+            m.assertTrue(rooibos.common.isFloat(result[2]))
+            m.assertTrue(rooibos.common.isDouble(result[3]))
+            m.assertTrue(rooibos.common.isLongInteger(result[4]))
+            m.assertTrue(rooibos.common.isBoolean(result[5]))
+            m.assertTrue(rooibos.common.isAssociativeArray(result[6]))
+            m.assertTrue(rooibos.common.isString(result[6].name))
+            m.assertTrue(rooibos.common.isInteger(result[6].count))
+        end sub
+
+        @it("returns an empty array for invalid scheme")
+        sub _()
+            m.assertEmpty(IG_GetArray(invalid))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetItem and IG_GetSimpleType")
+        '----------------------------------------------------------------
+
+        @it("generates an associative array from a top-level schema")
+        sub _()
+            result = IG_GetItem({ id: "string", count: "integer", nested: { ok: "boolean" } })
+            m.assertTrue(rooibos.common.isAssociativeArray(result))
+            m.assertTrue(rooibos.common.isString(result.id))
+            m.assertTrue(rooibos.common.isInteger(result.count))
+            m.assertTrue(rooibos.common.isAssociativeArray(result.nested))
+            m.assertTrue(rooibos.common.isBoolean(result.nested.ok))
+        end sub
+
+        @it("returns invalid for unsupported or invalid schemas")
+        sub _()
+            m.assertInvalid(IG_GetItem("unsupported"))
+            m.assertInvalid(IG_GetItem(invalid))
+            m.assertInvalid(IG_GetSimpleType("unknown"))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("IG_GetBacktrace")
+        '----------------------------------------------------------------
+
+        @it("generates 1 to 32 backtrace frames with expected fields")
+        sub _()
+            bt = IG_GetBacktrace()
+            m.assertInRange(bt.count(), 1, 32)
+            for each frame in bt
+                m.assertTrue(rooibos.common.isString(frame.function))
+                m.assertNotEmpty(frame.function)
+                m.assertTrue(rooibos.common.isString(frame.filename))
+                m.assertNotEmpty(frame.filename)
+                m.assertInRange(frame.line_number, 1, 128)
+            end for
+        end sub
+    end class
+end namespace

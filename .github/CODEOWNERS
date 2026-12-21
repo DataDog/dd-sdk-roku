@@ -6,3 +6,18 @@
 
 /docs/ @DataDog/documentation @DataDog/rum-mobile
 *README.md @DataDog/documentation @DataDog/rum-mobile
+
+## Feature Flags (reviewed by the Feature Flagging and Experimentation SDK team only)
+## These rules come after the general rules, so they win for these paths.
+
+/library/components/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/library/source/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/dist/components/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/dist/source/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/test-rooibos/source/tests/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/test-rooibos/components/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/docs/feature-flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/sample/components/screens/FlagsScreen.* @DataDog/feature-flagging-and-experimentation-sdk
+/sample/source/flags/ @DataDog/feature-flagging-and-experimentation-sdk
+/ci/*feature-flags* @DataDog/feature-flagging-and-experimentation-sdk
+/test-rooibos/fixtures/flags/ @DataDog/feature-flagging-and-experimentation-sdk

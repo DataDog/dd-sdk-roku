@@ -1,0 +1,179 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("taskWait")
+    class TaskWaitTests extends DatadogBaseTestSuite
+
+        private rumAgent = invalid
+
+        protected override sub beforeEach()
+            m.rumAgent = invalid
+        end sub
+
+        protected override sub afterEach()
+            if (m.rumAgent <> invalid)
+                m.rumAgent.control = "STOP"
+                waitForTaskStop(m.rumAgent, 1000)
+                m.rumAgent = invalid
+            end if
+        end sub
+
+        private function createMockedRumAgent(mockRumScope as dynamic) as object
+            agent = CreateObject("roSGNode", "datadogroku_RumAgent")
+            agent.uploader = CreateObject("roSGNode", "MockUploaderTask")
+            agent.writer = CreateObject("roSGNode", "MockWriterTask")
+            agent.telemetryScope = CreateObject("roSGNode", "MockRumScope")
+            if (mockRumScope <> invalid)
+                agent.rumScope = mockRumScope
+            end if
+            agent.site = "us1"
+            agent.env = "test"
+            agent.applicationId = IG_GetString(16)
+            agent.service = IG_GetString(16)
+            agent.version = "1.0.0"
+            agent.deviceName = "Roku"
+            agent.deviceModel = "4800X"
+            agent.osVersion = "12.0.0"
+            agent.osVersionMajor = "12"
+            return agent
+        end function
+
+        '----------------------------------------------------------------
+        @describe("waitUntil")
+        '----------------------------------------------------------------
+
+        @it("returns true immediately when condition is already satisfied")
+        sub _()
+            result = waitUntil(function(ctx as dynamic) as boolean
+                return ctx.ready
+            end function, { ready: true }, 200, 10)
+            m.assertTrue(result)
+        end sub
+
+        @it("returns false when condition times out or is invalid")
+        sub _()
+            m.assertFalse(waitUntil(invalid, invalid, 50, 10))
+            m.assertFalse(waitUntil("not-a-function", invalid, 50, 10))
+            m.assertFalse(waitUntil(function(_ctx as dynamic) as boolean
+                return false
+            end function, invalid, 40, 10))
+        end sub
+
+        @it("polls until a real Task thread processes an event in brs-node")
+        sub _()
+            mockRumScope = CreateObject("roSGNode", "MockRumScope")
+            m.rumAgent = m.createMockedRumAgent(mockRumScope)
+            m.rumAgent.control = "RUN"
+
+            fakeViewName = IG_GetString(16)
+            fakeViewUrl = "pkg:/" + IG_GetString(12)
+            m.rumAgent@.startView(fakeViewName, fakeViewUrl)
+
+            handled = waitUntil(function(ctx as dynamic) as boolean
+                calls = ctx.scope@.captureFunctionCalls("handleEvent", { event: { eventType: "startView", viewName: ctx.viewName } })
+                return calls.count() > 0
+            end function, { scope: mockRumScope, viewName: fakeViewName }, 2000, 10)
+
+            m.assertTrue(handled)
+            m.assertEqual(mockRumScope@.assertFunctionCalled("handleEvent", {
+                event: { eventType: "startView", viewName: fakeViewName, viewUrl: fakeViewUrl },
+                writer: m.rumAgent.writer
+            }, 1), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("waitForFieldValue and waitForTaskStop")
+        '----------------------------------------------------------------
+
+        @it("detects matching field values, handles invalid nodes, and waits for Task stop")
+        sub _()
+            m.assertFalse(waitForFieldValue(invalid, "state", "stop", 50, 10))
+
+            node = CreateObject("roSGNode", "Node")
+            node.id = "ready"
+            m.assertTrue(waitForFieldValue(node, "id", "ready", 100, 10))
+            m.assertFalse(waitForFieldValue(node, "id", "never", 40, 10))
+
+            m.rumAgent = m.createMockedRumAgent(CreateObject("roSGNode", "MockRumScope"))
+            m.rumAgent.control = "RUN"
+            m.assertTrue(waitForFieldValue(m.rumAgent, "state", "run", 1000, 10))
+
+            m.rumAgent.control = "STOP"
+            m.assertTrue(waitForTaskStop(m.rumAgent, 1000, 10))
+        end sub
+
+        @it("compares associative-array and array fields structurally without runtime errors")
+        sub _()
+            uploader = CreateObject("roSGNode", "MockUploaderTask")
+            uploader.tracks = {}
+            m.assertTrue(waitForFieldValue(uploader, "tracks", {}, 50, 10))
+            m.assertFalse(waitForFieldValue(uploader, "tracks", { rum: { url: "https://rum.example" } }, 30, 10))
+
+            uploader.registerTrack = { id: "rum", info: { trackType: "rum", url: "https://rum.example" } }
+            m.assertTrue(waitForFieldValue(uploader, "tracks", { rum: { trackType: "rum", url: "https://rum.example" } }, 50, 10))
+            m.assertFalse(waitForFieldValue(uploader, "tracks", { rum: { trackType: "rum", url: "https://other.example" } }, 30, 10))
+
+            node = CreateObject("roSGNode", "Node")
+            node.addFields({ items: [1, { name: "a" }], meta: { tags: ["x", "y"] } })
+            m.assertTrue(waitForFieldValue(node, "items", [1, { name: "a" }], 50, 10))
+            m.assertFalse(waitForFieldValue(node, "items", [1, { name: "b" }], 30, 10))
+            m.assertFalse(waitForFieldValue(node, "items", [1], 30, 10))
+            m.assertTrue(waitForFieldValue(node, "meta", { tags: ["x", "y"] }, 50, 10))
+            m.assertFalse(waitForFieldValue(node, "meta", "not-an-aa", 30, 10))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("waitForFieldChange")
+        '----------------------------------------------------------------
+
+        @it("returns false for invalid node or unchanged scalar, associative-array, and array fields on timeout")
+        sub _()
+            m.assertFalse(waitForFieldChange(invalid, "id", 50, 10))
+
+            node = CreateObject("roSGNode", "Node")
+            node.id = "static"
+            node.addFields({ config: { a: 1 }, list: ["x", "y"] })
+            m.assertFalse(waitForFieldChange(node, "id", 30, 10))
+            m.assertFalse(waitForFieldChange(node, "config", 30, 10))
+            m.assertFalse(waitForFieldChange(node, "list", 30, 10))
+        end sub
+
+        @it("detects when a real Task thread updates a node field")
+        sub _()
+            m.rumAgent = m.createMockedRumAgent(invalid)
+            m.assertInvalid(m.rumAgent.rumScope)
+
+            m.rumAgent.control = "RUN"
+            m.assertTrue(waitForFieldChange(m.rumAgent, "rumScope", 2000, 10))
+            m.assertSubType(m.rumAgent.rumScope, "datadogroku_RumApplicationScope")
+        end sub
+
+        @it("detects associative-array field change from initial empty map when Task registers a track")
+        sub _()
+            m.rumAgent = m.createMockedRumAgent(CreateObject("roSGNode", "MockRumScope"))
+            m.rumAgent.uploader.tracks = {}
+
+            m.rumAgent.control = "RUN"
+            m.assertTrue(waitForFieldChange(m.rumAgent.uploader, "tracks", 2000, 10))
+            m.assertNotEmpty(m.rumAgent.uploader.tracks)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("waitForDuration")
+        '----------------------------------------------------------------
+
+        @it("waits at least the requested duration and handles boundary values without hanging")
+        sub _()
+            waitForDuration(0)
+            waitForDuration(-10)
+            waitForDuration(1, 0)
+            waitForDuration(1, 1)
+
+            timer = CreateObject("roTimespan")
+            waitForDuration(50, 10)
+            m.assertTrue(timer.TotalMilliseconds() >= 45)
+        end sub
+    end class
+end namespace

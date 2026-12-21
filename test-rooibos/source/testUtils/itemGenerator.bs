@@ -1,0 +1,217 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+' *****************************************************************
+' Random test-data generators for Rooibos unit tests.
+' Typed BrighterScript equivalents of the UTF ItemGenerator helpers.
+' *****************************************************************
+
+' ----------------------------------------------------------------
+' Generates a random value according to a type descriptor or schema.
+' @param scheme (dynamic) a simple type name string, array of schemas,
+'     or associative array mapping keys to schemas
+' @return (dynamic) a generated value, or invalid if unsupported
+' ----------------------------------------------------------------
+function IG_GetItem(scheme as dynamic) as dynamic
+    if (scheme = invalid)
+        return invalid
+    else if (GetInterface(scheme, "ifAssociativeArray") <> invalid)
+        return IG_GetAssocArray(scheme)
+    else if (GetInterface(scheme, "ifArray") <> invalid)
+        return IG_GetArray(scheme)
+    else if (GetInterface(scheme, "ifString") <> invalid)
+        return IG_GetSimpleType(LCase(scheme))
+    end if
+
+    return invalid
+end function
+
+' ----------------------------------------------------------------
+' Generates an associative array according to a key -> schema map.
+' @param scheme (object) an associative array mapping keys to schemas
+' @return (object) an associative array with generated values
+' ----------------------------------------------------------------
+function IG_GetAssocArray(scheme as object) as object
+    item = {}
+    if (scheme = invalid)
+        return item
+    end if
+
+    for each key in scheme
+        if (not item.DoesExist(key))
+            item[key] = IG_GetItem(scheme[key])
+        end if
+    end for
+
+    return item
+end function
+
+' ----------------------------------------------------------------
+' Generates an array of random values matching each entry in scheme.
+' @param scheme (object) an array of type descriptors or nested schemas
+' @return (object) an array of generated values
+' ----------------------------------------------------------------
+function IG_GetArray(scheme as object) as object
+    item = []
+    if (scheme = invalid)
+        return item
+    end if
+
+    for each entry in scheme
+        item.Push(IG_GetItem(entry))
+    end for
+
+    return item
+end function
+
+' ----------------------------------------------------------------
+' Generates a random primitive value for the given type name.
+' @param typeStr (string) lowercased type name (e.g. "integer", "string")
+' @return (dynamic) a generated primitive, or invalid if unsupported
+' ----------------------------------------------------------------
+' cspell:ignore roint rolonginteger rofloat rodouble rostring roboolean
+function IG_GetSimpleType(typeStr as string) as dynamic
+    if (typeStr = "integer" or typeStr = "int" or typeStr = "roint")
+        return IG_GetInteger()
+    else if (typeStr = "longinteger" or typeStr = "rolonginteger")
+        return IG_GetLongInteger()
+    else if (typeStr = "float" or typeStr = "rofloat")
+        return IG_GetFloat()
+    else if (typeStr = "double" or typeStr = "rodouble")
+        return IG_GetDouble()
+    else if (typeStr = "string" or typeStr = "rostring")
+        return IG_GetString(10)
+    else if (typeStr = "boolean" or typeStr = "roboolean")
+        return IG_GetBoolean()
+    end if
+
+    return invalid
+end function
+
+' ----------------------------------------------------------------
+' Generates a random boolean value.
+' @return (boolean) true or false with equal probability
+' ----------------------------------------------------------------
+function IG_GetBoolean() as boolean
+    return Rnd(2) = 1
+end function
+
+' ----------------------------------------------------------------
+' Generates a random integer in [1, seed], or 0 when seed <= 0.
+' @param seed (integer) upper bound (inclusive), default 100
+' @return (integer) a random integer
+' ----------------------------------------------------------------
+function IG_GetInteger(seed = 100 as integer) as integer
+    if (seed <= 0)
+        return 0
+    end if
+    return Rnd(seed)
+end function
+
+' ----------------------------------------------------------------
+' Generates a random positive 64-bit longinteger.
+' @return (longinteger) a random longinteger
+' ----------------------------------------------------------------
+function IG_GetLongInteger() as longinteger
+    maxInt = 2147483647
+    result& = 0& + IG_GetInteger(maxInt)
+    result& *= maxInt
+    result& += IG_GetInteger(maxInt)
+    return result&
+end function
+
+' ----------------------------------------------------------------
+' Generates a random integer in [min, max] (inclusive).
+' @param min (integer) lower bound (inclusive), default 0
+' @param max (integer) upper bound (inclusive), default 100
+' @return (integer) a random integer in the range
+' ----------------------------------------------------------------
+function IG_GetIntegerInRange(min = 0 as integer, max = 100 as integer) as integer
+    if (max <= min)
+        return min
+    end if
+    return Rnd(max - min + 1) + min - 1
+end function
+
+' ----------------------------------------------------------------
+' Generates a random float in [0, 1).
+' @return (float) a random float
+' ----------------------------------------------------------------
+function IG_GetFloat() as float
+    return Rnd(0)
+end function
+
+' ----------------------------------------------------------------
+' Generates a random double in [0, 1).
+' @return (double) a random double
+' ----------------------------------------------------------------
+function IG_GetDouble() as double
+    value# = Rnd(0)
+    return value#
+end function
+
+' ----------------------------------------------------------------
+' Generates a random alphanumeric string with length in [1, seed],
+' or an empty string when seed <= 0.
+' @param seed (integer) maximum string length, default 10
+' @return (string) a random alphanumeric string
+' ----------------------------------------------------------------
+function IG_GetString(seed = 10 as integer) as string
+    item = ""
+    if (seed > 0)
+        stringLength = Rnd(seed)
+        for i = 1 to stringLength
+            chType = Rnd(3)
+            chNumber = 97
+            if (chType = 1) ' Chr(48-57) - digits
+                chNumber = 47 + Rnd(10)
+            else if (chType = 2) ' Chr(65-90) - uppercase letters
+                chNumber = 64 + Rnd(26)
+            else ' Chr(97-122) - lowercase letters
+                chNumber = 96 + Rnd(26)
+            end if
+            item = item + Chr(chNumber)
+        end for
+    end if
+
+    return item
+end function
+
+' ----------------------------------------------------------------
+' Selects a random element from the given array.
+' @param data (object) array of candidate values
+' @return (dynamic) a randomly chosen element, or invalid if empty
+' ----------------------------------------------------------------
+function IG_GetOneOf(data as object) as dynamic
+    if (data = invalid or data.count() = 0)
+        return invalid
+    end if
+    index = Rnd(data.count()) - 1
+    return data[index]
+end function
+
+' ----------------------------------------------------------------
+' Generates a random backtrace array (1..32 frames).
+' @return (object) an array of backtrace frame associative arrays
+' ----------------------------------------------------------------
+function IG_GetBacktrace() as object
+    size = IG_GetInteger(32)
+    backtrace = []
+    for i = 1 to size
+        backtrace.Push(IG_GetBacktraceFrame())
+    end for
+    return backtrace
+end function
+
+' ----------------------------------------------------------------
+' Generates a single random backtrace frame.
+' @return (object) an associative array matching BrightScript backtrace frames
+' ----------------------------------------------------------------
+function IG_GetBacktraceFrame() as object
+    return {
+        function: IG_GetString(32),
+        filename: IG_GetString(32),
+        line_number: IG_GetInteger(128)
+    }
+end function

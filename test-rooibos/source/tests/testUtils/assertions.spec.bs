@@ -1,0 +1,171 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    class ProbeTestSuite extends DatadogBaseTestSuite
+    end class
+
+    @suite("datadogAssertions")
+    class DatadogAssertionsTests extends DatadogBaseTestSuite
+
+        private tempFilePath = ""
+
+        protected override sub beforeEach()
+            m.tempFilePath = "tmp:/dd_assert_test_" + IG_GetString(12) + ".txt"
+        end sub
+
+        protected override sub afterEach()
+            if (m.tempFilePath <> "" and CreateObject("roFileSystem").Exists(m.tempFilePath))
+                DeleteFile(m.tempFilePath)
+            end if
+        end sub
+
+        private function newProbeSuite() as DatadogBaseTestSuite
+            probe = new ProbeTestSuite()
+            probe.currentResult = new rooibos.TestResult(invalid)
+            return probe
+        end function
+
+        '----------------------------------------------------------------
+        @describe("assertInRange")
+        '----------------------------------------------------------------
+
+        @it("passes for values inside and on the inclusive bounds")
+        sub _()
+            m.assertInRange(5, 1, 10)
+            m.assertInRange(1, 1, 10)
+            m.assertInRange(10, 1, 10)
+            m.assertInRange(1735686000005&, 1735686000000&, 1735686000050&)
+        end sub
+
+        @it("fails for out-of-range or non-numeric values")
+        sub _()
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertInRange(0, 1, 10))
+            m.assertTrue(probe.currentResult.isFail)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertInRange(11, 1, 10, "custom range msg"))
+            m.assertEqual(probe.currentResult.message, "custom range msg")
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertInRange("5", 1, 10))
+            m.assertTrue(probe.currentResult.isFail)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("assertCloseTo")
+        '----------------------------------------------------------------
+
+        @it("passes when within default or custom offset")
+        sub _()
+            m.assertCloseTo(1.00005#, 1.0#)
+            m.assertCloseTo(10.2, 10.0, 0.25)
+            m.assertCloseTo(100&, 100&, 0)
+        end sub
+
+        @it("fails when difference exceeds offset or inputs are not numbers")
+        sub _()
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertCloseTo(1.5, 1.0, 0.1))
+            m.assertTrue(probe.currentResult.isFail)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertCloseTo(2.0, 1.0, 0.01, "too far"))
+            m.assertEqual(probe.currentResult.message, "too far")
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertCloseTo(invalid, 1.0, 0.1))
+            m.assertTrue(probe.currentResult.isFail)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("assertFileExists and assertFileNotExists")
+        '----------------------------------------------------------------
+
+        @it("verifies file presence and absence on disk")
+        sub _()
+            m.assertFileNotExists(m.tempFilePath)
+
+            probeMissing = m.newProbeSuite()
+            m.assertFalse(probeMissing.assertFileExists(m.tempFilePath))
+            m.assertTrue(probeMissing.currentResult.isFail)
+
+            WriteAsciiFile(m.tempFilePath, "hello")
+            m.assertFileExists(m.tempFilePath)
+
+            probePresent = m.newProbeSuite()
+            m.assertFalse(probePresent.assertFileNotExists(m.tempFilePath, "should be deleted"))
+            m.assertEqual(probePresent.currentResult.message, "should be deleted")
+
+            probeInvalid = m.newProbeSuite()
+            m.assertFalse(probeInvalid.assertFileExists(123))
+            m.assertTrue(probeInvalid.currentResult.isFail)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("assertMatches")
+        '----------------------------------------------------------------
+
+        @it("matches regex patterns with and without flags")
+        sub _()
+            m.assertMatches("0123456789abcdef0123456789ABCDEF", "^[0-9a-f]{32}$", "i")
+            m.assertMatches("123456789", "^[0-9]+$")
+        end sub
+
+        @it("fails when regex does not match or inputs are not strings")
+        sub _()
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertMatches("ABC", "^[a-z]+$"))
+            m.assertTrue(probe.currentResult.isFail)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertMatches("abc", "^[0-9]+$", "", "digits required"))
+            m.assertEqual(probe.currentResult.message, "digits required")
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertMatches(42, "^[0-9]+$"))
+            m.assertTrue(probe.currentResult.isFail)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("assertSubType")
+        '----------------------------------------------------------------
+
+        @it("verifies roSGNode subtypes and rejects mismatches")
+        sub _()
+            node = CreateObject("roSGNode", "MockRumScope")
+            m.assertSubType(node, "MockRumScope")
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertSubType(node, "MockWriterTask"))
+            m.assertTrue(probe.currentResult.isFail)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertSubType({}, "Node", "not a node"))
+            m.assertTrue(probe.currentResult.isFail)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("assertSameNode")
+        '----------------------------------------------------------------
+
+        @it("verifies roSGNode identity and rejects distinct instances")
+        sub _()
+            nodeA = CreateObject("roSGNode", "Node")
+            nodeB = CreateObject("roSGNode", "Node")
+            sameRef = nodeA
+
+            m.assertSameNode(nodeA, sameRef)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertSameNode(nodeA, nodeB))
+            m.assertTrue(probe.currentResult.isFail)
+
+            probe = m.newProbeSuite()
+            m.assertFalse(probe.assertSameNode(nodeA, invalid))
+            m.assertTrue(probe.currentResult.isFail)
+        end sub
+    end class
+end namespace
