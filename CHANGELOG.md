@@ -1,4 +1,14 @@
-# Next release: 1.8.0
+# Next release: 1.9.0
+
+# 1.8.0 / 2026-12-21
+* [BUGFIX] Fix a race when registering uploader tracks by merging registrations through a `registerTrack` field. See [#240](https://github.com/DataDog/dd-sdk-roku/pull/240)
+* [BUGFIX] Fix ignored exit events being lost by publishing `datadogIgnoredExitEvents` before starting `RumAgent`. See [#249](https://github.com/DataDog/dd-sdk-roku/pull/249)
+* [IMPROVEMENT] Set `view.is_active` on RUM view updates and close persisted active views on ignored channel exits. See [#247](https://github.com/DataDog/dd-sdk-roku/pull/247)
+* [IMPROVEMENT] Deprecate `DdUrlTransfer.InitClientCertificates()`. See [#244](https://github.com/DataDog/dd-sdk-roku/pull/244)
+* [MAINTENANCE] Pin BrighterScript to 0.69.13 and validate the ropm-installed SDK during lint. See [#242](https://github.com/DataDog/dd-sdk-roku/pull/242)
+* [MAINTENANCE] Add `AGENTS.md` and refresh README/CONTRIBUTING. See [#239](https://github.com/DataDog/dd-sdk-roku/pull/239)
+* [MAINTENANCE] Add Rooibos unit tests running in brs-node (CI, shared test infrastructure, flags wiring). See [#252](https://github.com/DataDog/dd-sdk-roku/pull/252), [#263](https://github.com/DataDog/dd-sdk-roku/pull/263), [#265](https://github.com/DataDog/dd-sdk-roku/pull/265), [#266](https://github.com/DataDog/dd-sdk-roku/pull/266)
+* [MAINTENANCE] Update dev dependencies, CI pipeline cancellation, release archive packaging and vulnerable dependency bumps. See [#213](https://github.com/DataDog/dd-sdk-roku/pull/213), [#215](https://github.com/DataDog/dd-sdk-roku/pull/215), [#236](https://github.com/DataDog/dd-sdk-roku/pull/236), [#214](https://github.com/DataDog/dd-sdk-roku/pull/214), [#216](https://github.com/DataDog/dd-sdk-roku/pull/216), [#234](https://github.com/DataDog/dd-sdk-roku/pull/234), [#238](https://github.com/DataDog/dd-sdk-roku/pull/238)
 
 # 1.7.0 / 2026-08-05
 * [FEATURE] Add `addResources`/`reportOperations` batch APIs to `RumAgent`. See [#193](https://github.com/DataDog/dd-sdk-roku/pull/193)

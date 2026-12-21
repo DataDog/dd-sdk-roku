@@ -257,7 +257,7 @@ end function
 ' TODO generate this from the package.json
 ' ----------------------------------------------------------------
 function sdkVersion() as string
-    return "1.7.0"
+    return "1.8.0"
 end function
 
 ' ----------------------------------------------------------------
