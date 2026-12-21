@@ -4,7 +4,7 @@
 
 namespace tests
     @suite("timeUtils")
-    class TimeUtilsTests extends rooibos.BaseTestSuite
+    class TimeUtilsTests extends DatadogBaseTestSuite
 
         '----------------------------------------------------------------
         @describe("getTimestamp")
@@ -15,7 +15,7 @@ namespace tests
             result = datadogroku_getTimestamp()
 
             ' 2025-01-01 and 2028-01-01, in milliseconds
-            m.assertTrue(result > 1735686000000& and result < 1830294000000&)
+            m.assertInRange(result, 1735686000000&, 1830294000000&)
         end sub
 
         '----------------------------------------------------------------
@@ -24,8 +24,12 @@ namespace tests
 
         @it("converts nanoseconds to milliseconds")
         @params(4815162342&, 4815&)
+        @params(42164851&, 42&)
+        @params(15764985&, 15&)
         @params(1000000&, 1&)
         @params(756491&, 0&)
+        @params(104862&, 0&)
+        @params(1&, 0&)
         @params(0&, 0&)
         sub _(nanos as longinteger, expected as longinteger)
             m.assertEqual(datadogroku_nanosToMillis(nanos), expected)
@@ -33,10 +37,48 @@ namespace tests
 
         @it("converts milliseconds to nanoseconds")
         @params(4815&, 4815000000&)
+        @params(42&, 42000000&)
+        @params(15&, 15000000&)
         @params(1&, 1000000&)
         @params(0&, 0&)
         sub _(millis as longinteger, expected as longinteger)
             m.assertEqual(datadogroku_millisToNanos(millis), expected)
+        end sub
+
+        @it("converts milliseconds to seconds")
+        @params(48151623&, 48151.623#)
+        @params(1337&, 1.337#)
+        @params(42&, 0.042#)
+        @params(15&, 0.015#)
+        @params(1&, 0.001#)
+        @params(0&, 0#)
+        sub _(millis as longinteger, expected as double)
+            ' 10 ms threshold for floating point errors
+            m.assertCloseTo(datadogroku_millisToSec(millis), expected, 0.01#)
+        end sub
+
+        @it("converts seconds to nanoseconds")
+        @params(4.815162342#, 4815162342&)
+        @params(0.1337#, 133700000&)
+        @params(0.042#, 42000000&)
+        @params(0.015#, 15000000&)
+        @params(0.001#, 1000000&)
+        @params(0#, 0&)
+        sub _(seconds as double, expected as longinteger)
+            ' 2 ms threshold for floating point errors
+            m.assertCloseTo(datadogroku_secToNanos(seconds), expected, 2000000&)
+        end sub
+
+        @it("converts seconds to milliseconds")
+        @params(48151.623#, 48151623&)
+        @params(1.337#, 1337&)
+        @params(0.042#, 42&)
+        @params(0.015#, 15&)
+        @params(0.001#, 1&)
+        @params(0#, 0&)
+        sub _(seconds as double, expected as longinteger)
+            ' 2 ms threshold for floating point errors
+            m.assertCloseTo(datadogroku_secToMillis(seconds), expected, 2&)
         end sub
 
         '----------------------------------------------------------------
@@ -44,20 +86,33 @@ namespace tests
         '----------------------------------------------------------------
 
         @it("accepts numeric values")
-        @params(42)
-        @params(1735686000000&)
-        @params(4.2#)
-        sub _(value as dynamic)
-            m.assertTrue(datadogroku_isTimestamp(value))
+        sub _()
+            values = [
+                IG_GetInteger(),
+                IG_GetLongInteger(),
+                IG_GetDouble(),
+                0
+            ]
+
+            for each value in values
+                m.assertTrue(datadogroku_isTimestamp(value), "Expected " + type(value) + " value to be considered a valid timestamp")
+            end for
         end sub
 
-        @it("rejects other values")
-        @params(invalid)
-        @params("42")
-        @params(true)
-        @params({})
-        sub _(value as dynamic)
-            m.assertFalse(datadogroku_isTimestamp(value))
+        @it("rejects non-numeric and float values")
+        sub _()
+            values = [
+                invalid,
+                IG_GetString(16),
+                IG_GetBoolean(),
+                IG_GetFloat(), ' Float: rejected, too imprecise for ms-since-epoch values
+                {},
+                []
+            ]
+
+            for each value in values
+                m.assertFalse(datadogroku_isTimestamp(value), "Expected " + type(value) + " value not to be considered a valid timestamp")
+            end for
         end sub
     end class
 end namespace

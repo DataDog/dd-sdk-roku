@@ -1,0 +1,30 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("internalLogger")
+    class InternalLoggerTests extends DatadogBaseTestSuite
+
+        '----------------------------------------------------------------
+        @describe("decToHex")
+        '----------------------------------------------------------------
+
+        @it("converts integers to uppercase hexadecimal strings")
+        @params(0, "0")
+        @params(9, "9")
+        @params(10, "A")
+        @params(11, "B")
+        @params(15, "F")
+        @params(16, "10")
+        @params(255, "FF")
+        @params(256, "100")
+        @params(210000275, "C845993")
+        @params(210000280, "C845998")
+        @params(210000285, "C84599D")
+        @params(2147483647, "7FFFFFFF")
+        sub _(dec as integer, expected as string)
+            m.assertEqual(datadogroku_decToHex(dec), expected)
+        end sub
+    end class
+end namespace
