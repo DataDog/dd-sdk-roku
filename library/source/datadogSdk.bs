@@ -68,7 +68,31 @@ sub initialize(configuration as object, global as object)
     if (configuration.applicationId = invalid or configuration.applicationId = "")
         ddLogWarning("Trying to initialize the Datadog SDK without a RUM Application ID, please check your configuration.")
         return
-    else if (global.datadogRumAgent = invalid)
+    end if
+
+    if (configuration.ignoredExitEvents <> invalid and configuration.ignoredExitEvents.count() = 0)
+        ddLogWarning("configuration.ignoredExitEvents is empty; all exit statuses will be reported as crashes.")
+    end if
+
+    ' Publish global config before starting RumAgent so RumCrashReporterTask (spawned
+    ' in RumAgent.setup()) and DdUrlTransfer never observe missing fields.
+    global.addFields({
+        datadogTraceAgent: {
+            traceSampleRate: configuration.traceSampleRate ?? 100,
+            tracingHeaderTypes: configuration.tracingHeaderTypes ?? {},
+            traceContextInjection: configuration.traceContextInjection ?? TraceContextInjection.Sampled
+        },
+        datadogIgnoredExitEvents: configuration.ignoredExitEvents ?? [
+            "EXIT_UNKNOWN",
+            "EXIT_POWER_MODE",
+            "EXIT_IDLE_AUTO_EXIT",
+            "EXIT_DIAL_DELETE",
+            "EXIT_USER_KILL",
+            "EXIT_USER_NAV"
+        ]
+    })
+
+    if (global.datadogRumAgent = invalid)
         rumContext = publishGlobalSingleton(global, "datadogRumContext", { applicationId: configuration.applicationId, instanceId: CreateObject("roDeviceInfo").GetRandomUUID() })
 
         rumAgent = CreateObject("roSGNode", "RumAgent")
@@ -118,25 +142,6 @@ sub initialize(configuration as object, global as object)
         end if
     end if
 
-    if (configuration.ignoredExitEvents <> invalid and configuration.ignoredExitEvents.count() = 0)
-        ddLogWarning("configuration.ignoredExitEvents is empty; all exit statuses will be reported as crashes.")
-    end if
-
-    global.addFields({
-        datadogTraceAgent: {
-            traceSampleRate: configuration.traceSampleRate ?? 100,
-            tracingHeaderTypes: configuration.tracingHeaderTypes ?? {},
-            traceContextInjection: configuration.traceContextInjection ?? TraceContextInjection.Sampled
-        },
-        datadogIgnoredExitEvents: configuration.ignoredExitEvents ?? [
-            "EXIT_UNKNOWN",
-            "EXIT_POWER_MODE",
-            "EXIT_IDLE_AUTO_EXIT",
-            "EXIT_DIAL_DELETE",
-            "EXIT_USER_KILL",
-            "EXIT_USER_NAV"
-        ]
-    })
 end sub
 
 ' ----------------------------------------------------------------
