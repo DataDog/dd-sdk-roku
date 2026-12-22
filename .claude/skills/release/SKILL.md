@@ -83,11 +83,11 @@ tools/repo/release.sh <version>
 
 This script:
 - Updates `library/source/datadogSdk.bs` (hardcoded `sdkVersion()`)
-- Updates `package.json` in root, `library/`, `test/`, `sample/`
+- Updates `package.json` in root, `library/`, `test/`, `test-rooibos/`, `sample/`
 - Removes old `datadogroku-*.zip` files
 - Packages the release into `datadogroku-<version>.zip`
 - Stages `CHANGELOG.md` (must be edited before running the script)
-- Creates a signed commit with all the above changes
+- Creates a signed-off commit with all the above changes
 
 ### Step 4: Push and open PR
 
@@ -124,7 +124,7 @@ Generate the release notes body from the CHANGELOG entries for this version, usi
 If your project is set up to use `ROPM`, you can use the following command to install the Datadog dependency:
 
 ```shell
-ropm install datadogroku
+ropm install datadog-roku
 ```
 
 ## Manual Setup
@@ -165,17 +165,11 @@ npm view datadog-roku@<version> version
 
 And confirm the package page is accessible at: `https://www.npmjs.com/package/datadog-roku/v/<version>`
 
-### Step 8: Merge to main and develop
+### Step 8: Merge to develop
 
-Never push directly to `main` or `develop`. Both merges must go through PRs.
+Never push directly to `develop`.
 
-Open the PRs directly from `release/<version>` and merge each with a merge commit, so the tagged commit stays reachable from `main` and `develop`.
-
-```bash
-gh pr create --base main --head release/<version> --title "Merge release <version> to main" --body ""
-```
-
-**GATE: Wait for user to confirm the PR has been merged.**
+Open the PR directly from `release/<version>` and merge it with a merge commit, so the tagged commit stays reachable from `develop`.
 
 ```bash
 gh pr create --base develop --head release/<version> --title "Merge release <version> to develop" --body ""
@@ -195,5 +189,4 @@ At the end, print a summary of what was done:
 - [ ] Tag created and pushed
 - [ ] GitHub release created (with zip asset)
 - [ ] npm publish verified (`npm view` and npmjs.com page)
-- [ ] Release branch merged to main (via PR)
 - [ ] Release branch merged to develop (via PR)
