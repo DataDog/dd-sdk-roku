@@ -1,0 +1,354 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("logsAgent")
+    class LogsAgentTests extends DatadogBaseTestSuite
+
+        private mockUploader = invalid
+        private mockWriter = invalid
+        private testedNode = invalid
+
+        private fakeDeviceModel = ""
+        private fakeDeviceName = ""
+        private fakeOsVersion = ""
+        private fakeOsVersionMajor = ""
+        private fakeSite = ""
+        private fakeService = ""
+        private fakeEnv = ""
+        private fakeVersion = ""
+        private fakeGlobalUserInfo = invalid
+        private fakeGlobalContext = invalid
+        private fakeRumContext = invalid
+
+        protected override sub beforeEach()
+            m.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+            m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+
+            m.fakeDeviceModel = IG_GetString(16)
+            m.fakeDeviceName = IG_GetString(16)
+            m.fakeOsVersion = IG_GetString(16)
+            m.fakeOsVersionMajor = IG_GetString(16)
+            ' A valid site avoids setup errors; the mock writer and uploader prevent network requests.
+            m.fakeSite = "us1"
+            m.fakeService = IG_GetString(32)
+            m.fakeEnv = IG_GetString(8)
+            m.fakeVersion = IG_GetString(8)
+            m.fakeGlobalUserInfo = {
+                id: IG_GetString(16),
+                name: IG_GetString(16),
+                email: IG_GetString(16) + "@" + IG_GetString(16) + ".com"
+            }
+            m.fakeGlobalContext = {}
+            m.fakeRumContext = {
+                actionId: IG_GetString(32),
+                applicationId: IG_GetString(32),
+                sessionId: IG_GetString(32),
+                viewId: IG_GetString(32)
+            }
+            for i = 1 to 5
+                m.fakeGlobalContext[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeGlobalUserInfo[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+            end for
+
+            m.global.addFields({ datadogContext: {}, datadogUserInfo: {}, datadogRumContext: {} })
+            m.global.setField("datadogContext", {})
+            m.global.setField("datadogUserInfo", {})
+            m.global.setField("datadogRumContext", {})
+
+            m.testedNode = CreateObject("roSGNode", "datadogroku_LogsAgent")
+            m.testedNode.deviceName = m.fakeDeviceName
+            m.testedNode.deviceModel = m.fakeDeviceModel
+            m.testedNode.osVersion = m.fakeOsVersion
+            m.testedNode.osVersionMajor = m.fakeOsVersionMajor
+            m.testedNode.site = m.fakeSite
+            m.testedNode.service = m.fakeService
+            m.testedNode.version = m.fakeVersion
+            m.testedNode.env = m.fakeEnv
+            m.testedNode.uploader = m.mockUploader
+            m.testedNode.writer = m.mockWriter
+        end sub
+
+        protected override sub afterEach()
+            if (m.testedNode <> invalid)
+                if (m.testedNode.writer <> invalid)
+                    m.testedNode.writer.control = "STOP"
+                end if
+                if (m.testedNode.uploader <> invalid)
+                    m.testedNode.uploader.control = "STOP"
+                end if
+                m.testedNode.uploader = invalid
+                m.testedNode.writer = invalid
+                m.testedNode = invalid
+            end if
+            m.mockUploader = invalid
+            m.mockWriter = invalid
+            if (m.global <> invalid)
+                m.global.setField("datadogContext", {})
+                m.global.setField("datadogUserInfo", {})
+                m.global.setField("datadogRumContext", {})
+            end if
+        end sub
+
+        private function createCustomAttributes() as object
+            attributes = {}
+            for i = 1 to 10
+                attributes[IG_GetString(10) + i.toStr()] = IG_GetString(32)
+            end for
+            return attributes
+        end function
+
+        private function readSingleWrittenLogEvent() as dynamic
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            if (not m.assertArrayCount(updates, 1))
+                return invalid
+            end if
+            logEvent = ParseJson(updates[0])
+            if (not m.assertNotInvalid(logEvent))
+                return invalid
+            end if
+            return logEvent
+        end function
+
+        private sub assertValueEqual(actual as dynamic, expected as dynamic)
+            if (rooibos.common.isFloat(expected) or rooibos.common.isDouble(expected))
+                m.assertCloseTo(actual, expected)
+            else
+                m.assertEqual(actual, expected)
+            end if
+        end sub
+
+        private sub assertAssocArrayEqual(actual as dynamic, expected as object)
+            if (not m.assertAAHasKeys(actual, expected.keys()))
+                return
+            end if
+            m.assertEqual(actual.count(), expected.count())
+            for each key in expected
+                m.assertValueEqual(actual[key], expected[key])
+            end for
+        end sub
+
+        private sub assertBaseLogEvent(logEvent as object, expectedStatus as string, expectedMessage as string, beforeCall& as longinteger, afterCall& as longinteger)
+            expectedThreadName = m.testedNode.threadInfo().currentThread.name
+            m.assertInRange(logEvent.date, beforeCall&, afterCall&)
+            m.assertEqual(logEvent.ddtags, "env:" + m.fakeEnv + ",version:" + m.fakeVersion)
+            m.assertEqual(logEvent.message, expectedMessage)
+            m.assertEqual(logEvent.service, m.fakeService)
+            m.assertEqual(logEvent.status, expectedStatus)
+            m.assertEqual(logEvent.device.type, "tv")
+            m.assertEqual(logEvent.device.name, m.fakeDeviceName)
+            m.assertEqual(logEvent.device.model, m.fakeDeviceModel)
+            m.assertEqual(logEvent.device.brand, "Roku")
+            m.assertEqual(logEvent.os.name, "Roku")
+            m.assertEqual(logEvent.os.version, m.fakeOsVersion)
+            m.assertEqual(logEvent.os.version_major, m.fakeOsVersionMajor)
+            m.assertEqual(logEvent.logger.version, datadogroku_sdkVersion())
+            m.assertNotEmpty(expectedThreadName)
+            m.assertEqual(logEvent.logger.thread_name, expectedThreadName)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("log methods")
+        '----------------------------------------------------------------
+
+        @it("writes a log event")
+        @params("logOk", "ok")
+        @params("logDebug", "debug")
+        @params("logInfo", "info")
+        @params("logNotice", "notice")
+        @params("logWarn", "warn")
+        @params("logError", "error")
+        @params("logCritical", "critical")
+        @params("logAlert", "alert")
+        @params("logEmergency", "emergency")
+        sub _(methodName as string, expectedStatus as string)
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = {}
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode.callFunc(methodName, fakeMessage, fakeAttributes)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertBaseLogEvent(logEvent, expectedStatus, fakeMessage, beforeCall&, afterCall&)
+        end sub
+
+        @it("writes a log event with custom attributes")
+        @params("logOk", "ok")
+        @params("logDebug", "debug")
+        @params("logInfo", "info")
+        @params("logNotice", "notice")
+        @params("logWarn", "warn")
+        @params("logError", "error")
+        @params("logCritical", "critical")
+        @params("logAlert", "alert")
+        @params("logEmergency", "emergency")
+        sub _(methodName as string, expectedStatus as string)
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = m.createCustomAttributes()
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode.callFunc(methodName, fakeMessage, fakeAttributes)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertBaseLogEvent(logEvent, expectedStatus, fakeMessage, beforeCall&, afterCall&)
+            for each key in fakeAttributes
+                m.assertEqual(logEvent[key], fakeAttributes[key])
+            end for
+        end sub
+
+        @it("writes a log event with global context attributes")
+        @params("logOk", "ok")
+        @params("logDebug", "debug")
+        @params("logInfo", "info")
+        @params("logNotice", "notice")
+        @params("logWarn", "warn")
+        @params("logError", "error")
+        @params("logCritical", "critical")
+        @params("logAlert", "alert")
+        @params("logEmergency", "emergency")
+        sub _(methodName as string, expectedStatus as string)
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = m.createCustomAttributes()
+            m.global.setField("datadogContext", m.fakeGlobalContext)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode.callFunc(methodName, fakeMessage, fakeAttributes)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertBaseLogEvent(logEvent, expectedStatus, fakeMessage, beforeCall&, afterCall&)
+            for each key in m.fakeGlobalContext
+                m.assertValueEqual(logEvent[key], m.fakeGlobalContext[key])
+            end for
+        end sub
+
+        @it("writes a log event with global user info")
+        @params("logOk", "ok")
+        @params("logDebug", "debug")
+        @params("logInfo", "info")
+        @params("logNotice", "notice")
+        @params("logWarn", "warn")
+        @params("logError", "error")
+        @params("logCritical", "critical")
+        @params("logAlert", "alert")
+        @params("logEmergency", "emergency")
+        sub _(methodName as string, expectedStatus as string)
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = m.createCustomAttributes()
+            m.global.setField("datadogUserInfo", m.fakeGlobalUserInfo)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode.callFunc(methodName, fakeMessage, fakeAttributes)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertBaseLogEvent(logEvent, expectedStatus, fakeMessage, beforeCall&, afterCall&)
+            m.assertAssocArrayEqual(logEvent.usr, m.fakeGlobalUserInfo)
+        end sub
+
+        @it("writes a log event with RUM context")
+        @params("logOk", "ok")
+        @params("logDebug", "debug")
+        @params("logInfo", "info")
+        @params("logNotice", "notice")
+        @params("logWarn", "warn")
+        @params("logError", "error")
+        @params("logCritical", "critical")
+        @params("logAlert", "alert")
+        @params("logEmergency", "emergency")
+        sub _(methodName as string, expectedStatus as string)
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = m.createCustomAttributes()
+            m.global.setField("datadogRumContext", m.fakeRumContext)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode.callFunc(methodName, fakeMessage, fakeAttributes)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertBaseLogEvent(logEvent, expectedStatus, fakeMessage, beforeCall&, afterCall&)
+            m.assertEqual(logEvent.application_id, m.fakeRumContext.applicationId)
+            m.assertEqual(logEvent.session_id, m.fakeRumContext.sessionId)
+            m.assertEqual(logEvent.view.id, m.fakeRumContext.viewId)
+            m.assertEqual(logEvent.user_action.id, m.fakeRumContext.actionId)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("custom timestamps")
+        '----------------------------------------------------------------
+
+        @it("writes an ok log with the given timestamp")
+        sub _()
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = {}
+            ' A timestamp clearly in the past so it cannot be confused with "now".
+            givenTimestamp& = datadogroku_getTimestamp() - 3600000
+
+            m.testedNode@.logOk(fakeMessage, fakeAttributes, givenTimestamp&)
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertEqual(logEvent.date, givenTimestamp&)
+            m.assertEqual(logEvent.message, fakeMessage)
+            m.assertEqual(logEvent.status, "ok")
+        end sub
+
+        @it("writes an error log with the given timestamp")
+        sub _()
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = {}
+            ' A timestamp clearly in the past so it cannot be confused with "now".
+            givenTimestamp& = datadogroku_getTimestamp() - 3600000
+
+            m.testedNode@.logError(fakeMessage, fakeAttributes, givenTimestamp&)
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertEqual(logEvent.date, givenTimestamp&)
+            m.assertEqual(logEvent.message, fakeMessage)
+            m.assertEqual(logEvent.status, "error")
+        end sub
+
+        @it("writes an ok log with the current timestamp when given a non-numeric timestamp")
+        sub _()
+            fakeMessage = IG_GetString(32)
+            fakeAttributes = {}
+            invalidTimestamp = IG_GetString(16)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedNode@.logOk(fakeMessage, fakeAttributes, invalidTimestamp)
+            afterCall& = datadogroku_getTimestamp()
+
+            logEvent = m.readSingleWrittenLogEvent()
+            if (logEvent = invalid)
+                return
+            end if
+            m.assertInRange(logEvent.date, beforeCall&, afterCall&)
+            m.assertEqual(logEvent.message, fakeMessage)
+            m.assertEqual(logEvent.status, "ok")
+        end sub
+
+    end class
+end namespace
