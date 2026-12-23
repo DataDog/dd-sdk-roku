@@ -182,6 +182,8 @@ end enum
 enum TrackType
     rum = "rum"
     logs = "logs"
+    exposures = "exposures"
+    flagevaluation = "flagevaluation"
 end enum
 
 ' ----------------------------------------------------------------

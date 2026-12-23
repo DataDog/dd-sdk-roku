@@ -144,6 +144,14 @@ You can also track errors manually without using a `try-catch` block, as follows
     m.global.datadogRumAgent.callfunc("addError", customError, context)
 ```
 
+#### Track feature flag evaluations
+
+To add the value of an evaluated feature flag to the active RUM view, call `addFeatureFlagEvaluation` with the flag key and the value. RUM adds the flags to the `feature_flags` attribute of the view, and sends a view update only when the value of a flag changes.
+
+```brightscript
+    m.global.datadogRumAgent.callfunc("addFeatureFlagEvaluation", "new-player", true)
+```
+
 #### Track RUM Resources
 
 ##### `roUrlTransfer`

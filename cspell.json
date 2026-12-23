@@ -43,6 +43,7 @@
         "exitreason",
         "expiredcert",
         "fira",
+        "flagevaluation",
         "generalsocketerror",
         "handshakefailed",
         "httperror",
