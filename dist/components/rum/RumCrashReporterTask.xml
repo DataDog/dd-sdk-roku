@@ -5,6 +5,7 @@
         <field id="lastExitConsoleLog" type="string" />
         <field id="instanceId" type="string" />
         <field id="writer" type="node" />
+        <field id="fallbackLastViewEventJson" type="string" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/rum/RumCrashReporterTask.brs" />
     <script type="text/brightscript" uri="pkg:/source/datadogSdk.brs" />

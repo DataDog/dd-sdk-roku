@@ -87,6 +87,7 @@ sub setup()
     m.rumScope = fields.rumScope 'allow tests to inject a mock
     m.telemetryScope = fields.telemetryScope 'allow tests to inject a mock
     m.applicationId = fields.applicationId
+    m.channelId = resolveLastSessionChannelId()
     m.instanceId = fields.instanceId
     m.service = fields.service
     m.version = fields.version
@@ -94,6 +95,7 @@ sub setup()
     m.deviceModel = fields.deviceModel
     m.osVersion = fields.osVersion
     m.osVersionMajor = fields.osVersionMajor
+    m.supportsLastExitInfo = (GetInterface(m.osVersionMajor, "ifString") <> invalid and m.osVersionMajor.toInt() >= 13)
     m.sessionSampleRate = fields.sessionSampleRate
     m.env = fields.env
     m.site = fields.site
@@ -180,8 +182,8 @@ end sub
 ' @param event (object) the startView event data
 ' ----------------------------------------------------------------
 sub __onStartView(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
-    m.rumScope.callfunc("handleEvent", keepAliveEvent(), m.writer)
+    dispatchRumEvent(event)
+    dispatchRumEvent(keepAliveEvent())
 end sub
 
 ' ----------------------------------------------------------------
@@ -199,7 +201,7 @@ end sub
 ' @param event (object) the stopView event data
 ' ----------------------------------------------------------------
 sub __onStopView(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -216,7 +218,7 @@ end sub
 ' @param event (object) the addAction event data
 ' ----------------------------------------------------------------
 sub __onAddAction(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -233,7 +235,7 @@ end sub
 ' @param event (object) the addError event data
 ' ----------------------------------------------------------------
 sub __onAddError(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -250,7 +252,7 @@ end sub
 ' @param event (object) the addResource event data
 ' ----------------------------------------------------------------
 sub __onAddResource(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -264,7 +266,7 @@ sub __onAddResources(events as dynamic)
             ' so guard that each item carries a resource assocarray before forwarding;
             ' a missing/invalid resource would otherwise crash the RUM scope.
             if (type(event) = "roAssociativeArray" and type(event.resource) = "roAssociativeArray")
-                m.rumScope.callfunc("handleEvent", event, m.writer)
+                dispatchRumEvent(event)
             else
                 ddLogError("RumAgent: addResources received a malformed resource event, ignoring")
             end if
@@ -297,7 +299,7 @@ sub __onReportUserActivity(event as object)
         return
     end if
     m.lastUserActivityMs = nowMs&
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -308,11 +310,44 @@ sub sendCrash(lastExitOrTerminationReason as string)
     crashReporter = CreateObject("roSGNode", "RumCrashReporterTask")
     exitReason = lastExitOrTerminationReason
     consoleLog = ""
-    if (m.osVersionMajor.toInt() >= 13)
-        lastExitInfo = createObject("roAppManager").GetLastExitInfo()
+    fallbackLastViewEventJson = ""
+    if (m.supportsLastExitInfo)
+        lastExitInfo = invalid
+        try
+            lastExitInfo = createObject("roAppManager").GetLastExitInfo()
+        catch error
+            ddLogWarning("RumAgent: GetLastExitInfo failed: " + ((function(error)
+                    __bsConsequent = error.message
+                    if __bsConsequent <> invalid then
+                        return __bsConsequent
+                    else
+                        return ""
+                    end if
+                end function)(error)))
+            addErrorTelemetry(error)
+        end try
         if (lastExitInfo <> invalid)
             exitReason = lastExitInfo.exit_code
             consoleLog = lastExitInfo.console_log
+        end if
+        ' Take the saved session before this launch's first session overwrites it.
+        ' Passed directly to RumCrashReporterTask so it only fires if the exit is a crash
+        ' and no _last_view file survived in cachefs (no cachefs write needed).
+        lastSessionId = takeLastSessionId(m.applicationId, m.channelId)
+        if (lastSessionId <> "" and lastExitInfo <> invalid and GetInterface(lastExitInfo.timestamp, "ifString") <> invalid)
+            fallbackView = fallbackLastViewEvent(lastSessionId, lastExitInfo.timestamp, {
+                applicationId: m.applicationId
+                service: m.service
+                version: m.version
+                deviceName: m.deviceName
+                deviceModel: m.deviceModel
+                osVersion: m.osVersion
+                osVersionMajor: m.osVersionMajor
+                usr: m.global.datadogUserInfo
+            })
+            if (fallbackView <> invalid)
+                fallbackLastViewEventJson = FormatJson(fallbackView)
+            end if
         end if
     end if
     crashReporter.setFields({
@@ -320,8 +355,22 @@ sub sendCrash(lastExitOrTerminationReason as string)
         lastExitOrTerminationReason: exitReason
         lastExitConsoleLog: consoleLog
         instanceId: m.instanceId
+        fallbackLastViewEventJson: fallbackLastViewEventJson
     })
     crashReporter.control = "RUN"
+end sub
+
+' ----------------------------------------------------------------
+' Private: Dispatches an event to the RUM scope tree and persists any
+' session-id change immediately on RumAgent's Task thread before
+' handling the next queued event
+' @param event (object) the raw RUM event to handle
+' ----------------------------------------------------------------
+sub dispatchRumEvent(event as object)
+    lastSessionId = m.rumScope.callfunc("handleEvent", event, m.writer)
+    if (m.supportsLastExitInfo and GetInterface(lastSessionId, "ifString") <> invalid)
+        saveLastSessionId(lastSessionId, m.applicationId, m.channelId)
+    end if
 end sub
 
 ' ----------------------------------------------------------------
@@ -409,7 +458,7 @@ end sub
 ' @param event (object) the startOperation event data
 ' ----------------------------------------------------------------
 sub __onStartOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -444,7 +493,7 @@ end sub
 ' @param event (object) the succeedOperation event data
 ' ----------------------------------------------------------------
 sub __onSucceedOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -484,7 +533,7 @@ end sub
 ' @param event (object) the failOperation event data
 ' ----------------------------------------------------------------
 sub __onFailOperation(event as object)
-    m.rumScope.callfunc("handleEvent", event, m.writer)
+    dispatchRumEvent(event)
 end sub
 
 ' ----------------------------------------------------------------
@@ -501,7 +550,7 @@ sub __onReportOperations(events as dynamic)
                 if (__isOperationKeyBlank(event.operationKey))
                     ddLogWarning("RumAgent: reportOperations operationKey cannot be empty or contain only whitespace, but was '" + event.operationKey + "'. The event will still be sent.")
                 end if
-                m.rumScope.callfunc("handleEvent", event, m.writer)
+                dispatchRumEvent(event)
             else
                 ddLogError("RumAgent: reportOperations received an invalid operation event, ignoring")
             end if

@@ -27,10 +27,12 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) tracked session id to persist, "" to clear, or invalid when unchanged
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, _writer as object)
+function handleEvent(event as object, _writer as object) as dynamic
     ddLogVerbose("RumScope::handleEvent(" + FormatJson(event) + ", writer)")
-end sub
+    return invalid
+end function
 
 ' ----------------------------------------------------------------
 ' Returns information about whether the current scope can handle more events or not

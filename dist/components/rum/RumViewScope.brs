@@ -64,8 +64,9 @@ end function
 ' Handles an internal event
 ' @param event (object) the event to handle
 ' @param writer (object) the writer node (see WriterTask component)
+' @return (dynamic) always invalid
 ' ----------------------------------------------------------------
-sub handleEvent(event as object, writer as object)
+function handleEvent(event as object, writer as object) as dynamic
     context = (function(event)
             __bsConsequent = event.context
             if __bsConsequent <> invalid then
@@ -76,7 +77,7 @@ sub handleEvent(event as object, writer as object)
         end function)(event)
     if (event.eventType = "stopView" and (m.top.viewUrl <> event.viewUrl or m.stopped))
         stopView(event.viewName, event.viewUrl, context, writer)
-        return
+        return invalid
     end if
     if (m.top.activeAction <> invalid)
         if (event.suppressActiveAction = true)
@@ -114,7 +115,8 @@ sub handleEvent(event as object, writer as object)
     else if (event.eventType = "userActivity")
         sendViewUpdate(context, writer)
     end if
-end sub
+    return invalid
+end function
 
 ' ----------------------------------------------------------------
 ' Returns whether the given writer is the session scope's no-op writer
