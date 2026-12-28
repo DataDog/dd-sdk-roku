@@ -61,26 +61,42 @@ namespace tests
 
             folder = datadogroku_trackFolderPath("rum")
             m.deleteRecursive(CreateObject("roFileSystem"), folder)
-            datadogroku_mkDirs(folder)
+            if (not datadogroku_mkDirs(folder) or not CreateObject("roFileSystem").Exists(folder))
+                throw "Failed to create RUM track folder: " + folder
+            end if
         end sub
 
         protected override sub afterEach()
+            taskStopped = true
             if (m.testedTask <> invalid)
-                m.testedTask.control = "STOP"
-                waitForTaskStop(m.testedTask, 1000)
-                m.testedTask.writer = invalid
+                if (m.testedTask.state <> "init")
+                    m.testedTask.control = "STOP"
+                    taskStopped = waitForTaskStop(m.testedTask, 1000)
+                    if (not taskStopped)
+                        if (m.currentResult <> invalid)
+                            m.fail("Expected RumCrashReporterTask to stop during teardown")
+                        else
+                            throw "Expected RumCrashReporterTask to stop during teardown"
+                        end if
+                    end if
+                end if
+                if (taskStopped)
+                    m.testedTask.writer = invalid
+                end if
                 m.testedTask = invalid
             end if
             m.mockWriter = invalid
-            if (m.global <> invalid)
-                if (m.global.hasField("datadogIgnoredExitEvents"))
-                    m.global.setField("datadogIgnoredExitEvents", [])
+            if (taskStopped)
+                if (m.global <> invalid)
+                    if (m.global.hasField("datadogIgnoredExitEvents"))
+                        m.global.setField("datadogIgnoredExitEvents", [])
+                    end if
+                    if (m.global.hasField("datadogContext"))
+                        m.global.setField("datadogContext", {})
+                    end if
                 end if
-                if (m.global.hasField("datadogContext"))
-                    m.global.setField("datadogContext", {})
-                end if
+                m.deleteRecursive(CreateObject("roFileSystem"), datadogroku_trackFolderPath("rum"))
             end if
-            m.deleteRecursive(CreateObject("roFileSystem"), datadogroku_trackFolderPath("rum"))
         end sub
 
         private sub deleteRecursive(fs as object, path as string)
@@ -168,6 +184,13 @@ namespace tests
             end for
         end sub
 
+        private function writeLastViewFixture(instanceId as string, event as object) as string
+            filePath = datadogroku_lastViewEventFilePath(instanceId)
+            m.assertTrue(WriteAsciiFile(filePath, FormatJson(event)), "Expected to write last view fixture at " + filePath)
+            m.assertFileExists(filePath)
+            return filePath
+        end function
+
         private sub runCrashReporterAndWait()
             m.testedTask.control = "RUN"
             m.assertTrue(waitForTaskStop(m.testedTask, 2000, 10))
@@ -239,8 +262,7 @@ namespace tests
             fakeExitStatus = m.randomCrashExitStatus()
             fakePreviousViewEvent = m.createFakePreviousViewEvent(true)
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeExitStatus
 
             m.runCrashReporterAndWait()
@@ -256,8 +278,7 @@ namespace tests
             fakePreviousViewEvent = m.createFakePreviousViewEvent(true)
             fakeConsoleLog = IG_GetString(128)
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeExitStatus
             m.testedTask.lastExitConsoleLog = fakeConsoleLog
 
@@ -273,8 +294,7 @@ namespace tests
             fakeUnknownExitStatus = "EXIT_SOME_NEW_FIRMWARE_STATUS"
             fakePreviousViewEvent = m.createFakePreviousViewEvent()
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeUnknownExitStatus
 
             m.runCrashReporterAndWait()
@@ -310,8 +330,7 @@ namespace tests
         sub _()
             fakeExitStatus = m.randomCrashExitStatus()
             fakePreviousViewEvent = m.createFakePreviousViewEvent()
-            lastViewFilePath = datadogroku_lastViewEventFilePath(m.fakeInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(m.fakeInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeExitStatus
 
             m.runCrashReporterAndWait()
@@ -333,8 +352,7 @@ namespace tests
             ])
             fakePreviousViewEvent = m.createFakePreviousViewEvent()
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeIgnoredExitStatus
 
             m.runCrashReporterAndWait()
@@ -350,8 +368,7 @@ namespace tests
             m.global.datadogIgnoredExitEvents = [fakeCustomIgnoredStatus]
             fakePreviousViewEvent = m.createFakePreviousViewEvent()
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeCustomIgnoredStatus
 
             m.runCrashReporterAndWait()
@@ -365,8 +382,7 @@ namespace tests
         sub _()
             fakePreviousViewEvent = m.createFakePreviousViewEvent()
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = ""
 
             m.runCrashReporterAndWait()
@@ -398,8 +414,7 @@ namespace tests
                 invalid_attribute: IG_GetString(16)
             }
             previousInstanceId = IG_GetString(32)
-            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
-            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            lastViewFilePath = m.writeLastViewFixture(previousInstanceId, fakePreviousViewEvent)
             m.testedTask.lastExitOrTerminationReason = fakeExitStatus
 
             m.runCrashReporterAndWait()

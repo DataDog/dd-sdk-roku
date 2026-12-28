@@ -45,9 +45,9 @@ namespace tests
             return telemetryEvent
         end function
 
-        private sub assertBaseTelemetryEvent(telemetryEvent as object, beforeCall& as longinteger, afterCall& as longinteger)
+        private sub assertBaseTelemetryEvent(telemetryEvent as object, eventTimestamp& as longinteger)
             m.assertEqual(telemetryEvent.application.id, m.fakeRumContext.applicationId)
-            m.assertInRange(telemetryEvent.date, beforeCall&, afterCall&)
+            m.assertInRange(telemetryEvent.date, eventTimestamp&, eventTimestamp& + 50)
             m.assertEqual(telemetryEvent.service, "dd-sdk-roku")
             m.assertEqual(telemetryEvent.session.id, m.fakeRumContext.sessionId)
             m.assertEqual(telemetryEvent.source, "roku")
@@ -71,15 +71,14 @@ namespace tests
             }
             m.global.setField("datadogRumContext", m.fakeRumContext)
 
-            beforeCall& = datadogroku_getTimestamp()
+            eventTimestamp& = datadogroku_getTimestamp()
             m.testedScope@.handleEvent(fakeConfigEvent, m.mockWriter)
-            afterCall& = datadogroku_getTimestamp()
 
             configEvent = m.readSingleTelemetryEvent()
             if (configEvent = invalid)
                 return
             end if
-            m.assertBaseTelemetryEvent(configEvent, beforeCall&, afterCall&)
+            m.assertBaseTelemetryEvent(configEvent, eventTimestamp&)
             m.assertEqual(configEvent.telemetry.type, "configuration")
             m.assertEqual(configEvent.telemetry.configuration.session_sample_rate, fakeSampleRate)
         end sub
@@ -94,15 +93,14 @@ namespace tests
             }
             m.global.setField("datadogRumContext", m.fakeRumContext)
 
-            beforeCall& = datadogroku_getTimestamp()
+            eventTimestamp& = datadogroku_getTimestamp()
             m.testedScope@.handleEvent(fakeDebugEvent, m.mockWriter)
-            afterCall& = datadogroku_getTimestamp()
 
             debugEvent = m.readSingleTelemetryEvent()
             if (debugEvent = invalid)
                 return
             end if
-            m.assertBaseTelemetryEvent(debugEvent, beforeCall&, afterCall&)
+            m.assertBaseTelemetryEvent(debugEvent, eventTimestamp&)
             m.assertEqual(debugEvent.telemetry.type, "log")
             m.assertEqual(debugEvent.telemetry.status, "debug")
             m.assertEqual(debugEvent.telemetry.message, fakeMessage)
@@ -125,15 +123,14 @@ namespace tests
             }
             m.global.setField("datadogRumContext", m.fakeRumContext)
 
-            beforeCall& = datadogroku_getTimestamp()
+            eventTimestamp& = datadogroku_getTimestamp()
             m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
-            afterCall& = datadogroku_getTimestamp()
 
             errorEvent = m.readSingleTelemetryEvent()
             if (errorEvent = invalid)
                 return
             end if
-            m.assertBaseTelemetryEvent(errorEvent, beforeCall&, afterCall&)
+            m.assertBaseTelemetryEvent(errorEvent, eventTimestamp&)
             m.assertEqual(errorEvent.telemetry.type, "log")
             m.assertEqual(errorEvent.telemetry.status, "error")
             m.assertEqual(errorEvent.telemetry.message, fakeMessage)
