@@ -1,0 +1,765 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("rumAgent")
+    class RumAgentTests extends DatadogBaseTestSuite
+
+        private mockUploader = invalid
+        private mockWriter = invalid
+        private mockRumScope = invalid
+        private mockTelemetryScope = invalid
+        private testedNode = invalid
+
+        private fakeDeviceModel = ""
+        private fakeDeviceName = ""
+        private fakeOsVersion = ""
+        private fakeOsVersionMajor = ""
+        private fakeEnv = ""
+        private fakeSite = ""
+        private fakeApplicationId = ""
+        private fakeService = ""
+        private fakeVersion = ""
+        private fakeKeepAliveDelayMs = 0
+
+        protected override sub beforeEach()
+            ' Mocks
+            m.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+            m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+            m.mockRumScope = CreateObject("roSGNode", "MockRumScope")
+            m.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
+
+            ' Fake data
+            m.fakeDeviceModel = IG_GetString(16)
+            m.fakeDeviceName = IG_GetString(16)
+            m.fakeOsVersion = IG_GetString(16)
+            m.fakeOsVersionMajor = IG_GetString(16)
+            m.fakeEnv = IG_GetString(10)
+            m.fakeSite = IG_GetString(3)
+            m.fakeApplicationId = IG_GetString(32)
+            m.fakeService = IG_GetString(32)
+            m.fakeVersion = IG_GetString(32)
+            m.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+
+            ' Tested Task
+            m.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
+            m.testedNode.uploader = m.mockUploader
+            m.testedNode.writer = m.mockWriter
+            m.testedNode.rumScope = m.mockRumScope
+            m.testedNode.telemetryScope = m.mockTelemetryScope
+            m.testedNode.keepAliveDelayMs = m.fakeKeepAliveDelayMs
+            m.testedNode.site = m.fakeSite
+            m.testedNode.env = m.fakeEnv
+            m.testedNode.applicationId = m.fakeApplicationId
+            m.testedNode.service = m.fakeService
+            m.testedNode.version = m.fakeVersion
+            m.testedNode.deviceName = m.fakeDeviceName
+            m.testedNode.deviceModel = m.fakeDeviceModel
+            m.testedNode.osVersion = m.fakeOsVersion
+            m.testedNode.osVersionMajor = m.fakeOsVersionMajor
+            m.testedNode.control = "RUN"
+
+            ' Wait for RumAgent.setup() to cache DI dependencies, register the uploader track,
+            ' and configure the writer before tests dispatch events.
+            waitForFieldValue(m.mockWriter, "trackType", "rum", 2000, 10)
+        end sub
+
+        protected override sub afterEach()
+            if (m.testedNode <> invalid)
+                m.testedNode.control = "STOP"
+                waitForTaskStop(m.testedNode, 1000)
+                if (m.testedNode.writer <> invalid)
+                    m.testedNode.writer.control = "STOP"
+                end if
+                if (m.testedNode.uploader <> invalid)
+                    m.testedNode.uploader.control = "STOP"
+                end if
+                m.testedNode.uploader = invalid
+                m.testedNode.writer = invalid
+                m.testedNode.rumScope = invalid
+                m.testedNode.telemetryScope = invalid
+                m.testedNode = invalid
+            end if
+            m.mockUploader = invalid
+            m.mockWriter = invalid
+            m.mockRumScope = invalid
+            m.mockTelemetryScope = invalid
+        end sub
+
+        private function createFakeContext() as object
+            fakeContext = {}
+            for i = 1 to 5
+                fakeContext[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+            end for
+            return fakeContext
+        end function
+
+        private function waitForHandleEventCalls(scope as object, matchParams as object, expectedCount = 1 as integer, timeoutMs = 2000 as integer) as boolean
+            return waitUntil(function(ctx as dynamic) as boolean
+                calls = ctx.scope@.captureFunctionCalls("handleEvent", ctx.matchParams)
+                return calls.count() >= ctx.expectedCount
+            end function, {
+                scope: scope,
+                matchParams: matchParams,
+                expectedCount: expectedCount
+            }, timeoutMs, 10)
+        end function
+
+        ' Drains RumAgent's single FIFO message port using a debug telemetry barrier
+        ' (routed exclusively to mockTelemetryScope, leaving mockRumScope untouched).
+        private function flushRumAgentEvents() as boolean
+            barrier = "sync-" + IG_GetString(16)
+            m.testedNode@.addDebugTelemetry(barrier)
+            flushed = m.waitForHandleEventCalls(m.mockTelemetryScope, {
+                event: { eventType: "telemetryDebug", message: barrier }
+            }, 1, 2000)
+            m.mockTelemetryScope@.reset()
+            return flushed
+        end function
+
+        ' Drains RumAgent's single FIFO message port using a RUM action barrier
+        ' (routed exclusively to mockRumScope, leaving mockTelemetryScope untouched).
+        private function flushTelemetryEvents() as boolean
+            barrier = "sync-" + IG_GetString(16)
+            m.testedNode@.addAction({ target: barrier, type: "sync" })
+            flushed = m.waitForHandleEventCalls(m.mockRumScope, {
+                event: { eventType: "addAction", action: { target: barrier } }
+            }, 1, 2000)
+            m.mockRumScope@.reset()
+            return flushed
+        end function
+
+        '----------------------------------------------------------------
+        @describe("view events")
+        '----------------------------------------------------------------
+
+        @it("delegates startView to the root RumScope")
+        sub _()
+            fakeViewName = IG_GetString(32)
+            fakeViewUrl = IG_GetString(32)
+
+            m.testedNode@.startView(fakeViewName, fakeViewUrl)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "startView", viewName: fakeViewName, viewUrl: fakeViewUrl }, writer: m.mockWriter }
+            m.assertEqual(m.testedNode.rumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates startView with context to the root RumScope")
+        sub _()
+            fakeViewName = IG_GetString(32)
+            fakeViewUrl = IG_GetString(32)
+            fakeContext = m.createFakeContext()
+
+            m.testedNode.writer = m.mockWriter
+            m.testedNode@.startView(fakeViewName, fakeViewUrl, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "startView", viewName: fakeViewName, viewUrl: fakeViewUrl, context: fakeContext }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates stopView to the root RumScope")
+        sub _()
+            fakeViewName = IG_GetString(32)
+            fakeViewUrl = IG_GetString(32)
+
+            m.testedNode@.stopView(fakeViewName, fakeViewUrl)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "stopView", viewName: fakeViewName, viewUrl: fakeViewUrl }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("keeps uploader rum track type as rum after local tracks copy is mutated and stopView runs")
+        sub _()
+            fakeViewName = IG_GetString(32)
+            fakeViewUrl = IG_GetString(32)
+            expectedTrackName = "rum_" + m.testedNode.threadInfo().node.address
+
+            ' When: start view -> uploader has rum track with trackType "rum"
+            m.testedNode@.startView(fakeViewName, fakeViewUrl)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            ' Then: uploader rum track type is rum
+            uploaderTracks = m.testedNode.uploader.tracks
+            m.assertNotInvalid(uploaderTracks)
+            m.assertAAHasKey(uploaderTracks, expectedTrackName)
+            m.assertEqual(uploaderTracks[expectedTrackName].trackType, "rum")
+
+            ' When: set uploader rum track to another track type, then stop view
+            uploaderTracks[expectedTrackName].trackType = "logs"
+            m.testedNode@.stopView(fakeViewName, fakeViewUrl)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            ' Then: uploader rum track type is still rum
+            uploaderTracks = m.testedNode.uploader.tracks
+            m.assertNotInvalid(uploaderTracks)
+            m.assertAAHasKey(uploaderTracks, expectedTrackName)
+            m.assertEqual(uploaderTracks[expectedTrackName].trackType, "rum")
+        end sub
+
+        @it("delegates stopView with context to the root RumScope")
+        sub _()
+            fakeViewName = IG_GetString(32)
+            fakeViewUrl = IG_GetString(32)
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.stopView(fakeViewName, fakeViewUrl, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "stopView", viewName: fakeViewName, viewUrl: fakeViewUrl, context: fakeContext }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("action, error, and resource events")
+        '----------------------------------------------------------------
+
+        @it("delegates addAction to the root RumScope")
+        sub _()
+            fakeAction = { target: IG_GetString(128), type: IG_GetString(128) }
+
+            m.testedNode@.addAction(fakeAction)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addAction", action: fakeAction }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addAction with context to the root RumScope")
+        sub _()
+            fakeAction = { target: IG_GetString(128), type: IG_GetString(128) }
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.addAction(fakeAction, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addAction", action: fakeAction, context: fakeContext }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addError to the root RumScope")
+        sub _()
+            fakeException = { number: IG_GetInteger(128), message: IG_GetString(128), backtrace: [] }
+
+            m.testedNode@.addError(fakeException)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addError", exception: fakeException }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addError with context to the root RumScope")
+        sub _()
+            fakeException = { number: IG_GetInteger(128), message: IG_GetString(128), backtrace: [] }
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.addError(fakeException, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addError", exception: fakeException, context: fakeContext }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addResource to the root RumScope")
+        sub _()
+            fakeResource = { url: IG_GetString(128), method: IG_GetString(5), transferTime: IG_GetFloat() }
+
+            m.testedNode@.addResource(fakeResource)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addResource", resource: fakeResource }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addResource with context to the root RumScope")
+        sub _()
+            fakeResource = { url: IG_GetString(128), method: IG_GetString(5), transferTime: IG_GetFloat() }
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.addResource(fakeResource, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "addResource", resource: fakeResource, context: fakeContext }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addResources batch events to the root RumScope")
+        sub _()
+            fakeEvent1 = { eventType: "addResource", resource: { url: IG_GetString(128) } }
+            fakeEvent2 = { eventType: "addResource", resource: { url: IG_GetString(128) } }
+
+            m.testedNode.addResources = [fakeEvent1, fakeEvent2]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: fakeEvent1, writer: m.mockWriter }), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: fakeEvent2, writer: m.mockWriter }), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        @it("does not dispatch when addResources is empty")
+        sub _()
+            m.testedNode.addResources = []
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        @it("skips malformed events in addResources while dispatching valid ones")
+        sub _()
+            malformedEvent = { eventType: "addResource" }
+            validEvent = { eventType: "addResource", resource: { url: IG_GetString(128) } }
+
+            m.testedNode.addResources = [malformedEvent, validEvent]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            ' Asserting the valid call first consumes it, so the {} check confirms nothing else was forwarded.
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: validEvent, writer: m.mockWriter }, 1), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("user activity reporting")
+        '----------------------------------------------------------------
+
+        @it("delegates reportUserActivity to the root RumScope")
+        sub _()
+            m.testedNode@.reportUserActivity()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "userActivity" }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("throttles a second reportUserActivity within keepAliveDelayMs")
+        sub _()
+            m.testedNode.keepAliveDelayMs = 60000
+
+            m.testedNode@.reportUserActivity()
+            m.assertTrue(m.flushRumAgentEvents())
+            firstCalls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "userActivity" } })
+            m.assertArrayCount(firstCalls, 1)
+            waitForDuration(5)
+            m.testedNode@.reportUserActivity()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "userActivity" }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs, 1), "")
+        end sub
+
+        @it("delegates both reportUserActivity calls spaced further apart than keepAliveDelayMs")
+        sub _()
+            m.testedNode.keepAliveDelayMs = 10
+
+            m.testedNode@.reportUserActivity()
+            m.assertTrue(m.flushRumAgentEvents())
+            firstCalls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "userActivity" } })
+            m.assertArrayCount(firstCalls, 1)
+            waitForDuration(50)
+            m.testedNode@.reportUserActivity()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            expectedArgs = { event: { eventType: "userActivity" }, writer: m.mockWriter }
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs, 2), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("telemetry events")
+        '----------------------------------------------------------------
+
+        @it("delegates addConfigTelemetry to the root TelemetryScope")
+        sub _()
+            fakeConfiguration = { sessionSamplingRate: IG_GetInteger() }
+
+            m.testedNode@.addConfigTelemetry(fakeConfiguration)
+            m.assertTrue(m.flushTelemetryEvents())
+
+            expectedArgs = { event: { eventType: "telemetryConfig", configuration: fakeConfiguration }, writer: m.mockWriter }
+            m.assertEqual(m.mockTelemetryScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addErrorTelemetry to the root TelemetryScope")
+        sub _()
+            fakeException = { number: IG_GetInteger(128), message: IG_GetString(128), backtrace: [] }
+
+            m.testedNode@.addErrorTelemetry(fakeException)
+            m.assertTrue(m.flushTelemetryEvents())
+
+            expectedArgs = { event: { eventType: "telemetryError", exception: fakeException }, writer: m.mockWriter }
+            m.assertEqual(m.mockTelemetryScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        @it("delegates addDebugTelemetry to the root TelemetryScope")
+        sub _()
+            fakeMessage = IG_GetString(128)
+
+            m.testedNode@.addDebugTelemetry(fakeMessage)
+            m.assertTrue(m.flushTelemetryEvents())
+
+            expectedArgs = { event: { eventType: "telemetryDebug", message: fakeMessage }, writer: m.mockWriter }
+            m.assertEqual(m.mockTelemetryScope@.assertFunctionCalled("handleEvent", expectedArgs), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("operation API dispatch")
+        '----------------------------------------------------------------
+
+        @it("delegates startOperation to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+
+            timestampBefore& = datadogroku_getTimestamp()
+            m.testedNode@.startOperation(fakeName, fakeKey)
+            timestampAfter& = datadogroku_getTimestamp()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertInRange(capturedEvent.timestamp, timestampBefore&, timestampAfter& + 5)
+            m.assertEqual(capturedEvent.context, {})
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates startOperation with context to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.startOperation(fakeName, fakeKey, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertEqual(capturedEvent.context, fakeContext)
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates succeedOperation to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+
+            timestampBefore& = datadogroku_getTimestamp()
+            m.testedNode@.succeedOperation(fakeName, fakeKey)
+            timestampAfter& = datadogroku_getTimestamp()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertInvalid(capturedEvent.failureReason)
+            m.assertInRange(capturedEvent.timestamp, timestampBefore&, timestampAfter& + 5)
+            m.assertEqual(capturedEvent.context, {})
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates succeedOperation with context to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.succeedOperation(fakeName, fakeKey, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertInvalid(capturedEvent.failureReason)
+            m.assertEqual(capturedEvent.context, fakeContext)
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates failOperation to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+
+            timestampBefore& = datadogroku_getTimestamp()
+            m.testedNode@.failOperation(fakeName, "error", fakeKey)
+            timestampAfter& = datadogroku_getTimestamp()
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertEqual(capturedEvent.failureReason, "error")
+            m.assertInRange(capturedEvent.timestamp, timestampBefore&, timestampAfter& + 5)
+            m.assertEqual(capturedEvent.context, {})
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates failOperation with context to the root RumScope")
+        sub _()
+            fakeName = IG_GetString(32)
+            fakeKey = IG_GetString(32)
+            fakeContext = m.createFakeContext()
+
+            m.testedNode@.failOperation(fakeName, "error", fakeKey, fakeContext)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertEqual(capturedEvent.operationKey, fakeKey)
+            m.assertNotEmpty(capturedEvent.vitalId)
+            m.assertEqual(capturedEvent.failureReason, "error")
+            m.assertEqual(capturedEvent.context, fakeContext)
+            m.assertSubType(calls[0].writer, "MockWriterTask")
+        end sub
+
+        @it("delegates reportOperations batch events to the root RumScope")
+        sub _()
+            fakeEvent1 = { eventType: "startFeatureOperation", name: IG_GetString(32) }
+            fakeEvent2 = { eventType: "stopFeatureOperation", name: IG_GetString(32) }
+
+            m.testedNode.reportOperations = [fakeEvent1, fakeEvent2]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: fakeEvent1, writer: m.mockWriter }), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: fakeEvent2, writer: m.mockWriter }), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        @it("does not dispatch when reportOperations is empty")
+        sub _()
+            m.testedNode.reportOperations = []
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        @it("skips events with invalid non-string operationKey in reportOperations")
+        sub _()
+            invalidEvent = { eventType: "startFeatureOperation", name: IG_GetString(32), operationKey: 1 }
+            validEvent = { eventType: "startFeatureOperation", name: IG_GetString(32) }
+
+            m.testedNode.reportOperations = [invalidEvent, validEvent]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            ' Asserting the valid call first consumes it, so the {} check confirms nothing else was forwarded.
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: validEvent, writer: m.mockWriter }, 1), "")
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", {}, 0), "")
+        end sub
+
+        @it("dispatches reportOperations event with disallowed character in name")
+        sub _()
+            invalidNameEvent = { eventType: "startFeatureOperation", name: "user login" }
+
+            m.testedNode.reportOperations = [invalidNameEvent]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: invalidNameEvent, writer: m.mockWriter }, 1), "")
+        end sub
+
+        @it("dispatches reportOperations event with blank operationKey")
+        sub _()
+            blankKeyEvent = { eventType: "startFeatureOperation", name: IG_GetString(32), operationKey: "   " }
+
+            m.testedNode.reportOperations = [blankKeyEvent]
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertFunctionCalled("handleEvent", { event: blankKeyEvent, writer: m.mockWriter }, 1), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("operation input validation")
+        '----------------------------------------------------------------
+
+        @it("does not dispatch startOperation with a blank name")
+        sub _()
+            m.testedNode@.startOperation("", invalid)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertNoInteractions(), "")
+        end sub
+
+        @it("does not dispatch startOperation with a whitespace-only name")
+        sub _()
+            m.testedNode@.startOperation("   ", invalid)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertNoInteractions(), "")
+        end sub
+
+        @it("dispatches startOperation with disallowed characters in name")
+        sub _()
+            ' Includes non-ASCII names to pin the ASCII-only \w semantics of BrightScript roRegex (PCRE).
+            invalidNames = ["user login", "api/v1", "checkout:step", "a,b", "login!", "a+b", "ログイン", "café"]
+
+            for each invalidName in invalidNames
+                m.testedNode@.startOperation(invalidName, invalid)
+            end for
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, invalidNames.Count())
+            dispatchedNames = []
+            for each call in calls
+                dispatchedNames.push(call.event.name)
+            end for
+            for each invalidName in invalidNames
+                m.assertArrayContains(dispatchedNames, invalidName)
+            end for
+        end sub
+
+        @it("dispatches succeedOperation with disallowed characters in name")
+        sub _()
+            invalidNames = ["user login", "api/v1", "checkout:step", "a,b", "login!", "a+b", "ログイン", "café"]
+
+            for each invalidName in invalidNames
+                m.testedNode@.succeedOperation(invalidName, invalid)
+            end for
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, invalidNames.Count())
+            dispatchedNames = []
+            for each call in calls
+                dispatchedNames.push(call.event.name)
+            end for
+            for each invalidName in invalidNames
+                m.assertArrayContains(dispatchedNames, invalidName)
+            end for
+        end sub
+
+        @it("dispatches failOperation with disallowed characters in name")
+        sub _()
+            invalidNames = ["user login", "api/v1", "checkout:step", "a,b", "login!", "a+b", "ログイン", "café"]
+
+            for each invalidName in invalidNames
+                m.testedNode@.failOperation(invalidName, "error", invalid)
+            end for
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "stopFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, invalidNames.Count())
+            dispatchedNames = []
+            for each call in calls
+                dispatchedNames.push(call.event.name)
+            end for
+            for each invalidName in invalidNames
+                m.assertArrayContains(dispatchedNames, invalidName)
+            end for
+        end sub
+
+        @it("dispatches startOperation with all schema-allowed characters")
+        sub _()
+            validNames = ["login", "step42", "login-v2", "user_login", "login.v2", "login@prod", "login$1", "LoginV2"]
+
+            for each validName in validNames
+                m.testedNode@.startOperation(validName, invalid)
+            end for
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, validNames.Count())
+        end sub
+
+        @it("dispatches startOperation with spaced and slashed operationKey")
+        sub _()
+            fakeKey = "session 42 / user foo"
+
+            m.testedNode@.startOperation("login", fakeKey)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            m.assertEqual(calls[0].event.operationKey, fakeKey)
+        end sub
+
+        @it("dispatches startOperation with invalid unkeyed operationKey")
+        sub _()
+            fakeName = IG_GetString(32)
+
+            m.testedNode@.startOperation(fakeName, invalid)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            capturedEvent = calls[0].event
+            m.assertEqual(capturedEvent.name, fakeName)
+            m.assertInvalid(capturedEvent.operationKey)
+        end sub
+
+        @it("dispatches startOperation with a blank operationKey")
+        sub _()
+            fakeName = IG_GetString(32)
+
+            m.testedNode@.startOperation(fakeName, "")
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            m.assertEqual(calls[0].event.operationKey, "")
+        end sub
+
+        @it("dispatches startOperation with a whitespace-only operationKey")
+        sub _()
+            fakeName = IG_GetString(32)
+
+            m.testedNode@.startOperation(fakeName, "   ")
+            m.assertTrue(m.flushRumAgentEvents())
+
+            calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "startFeatureOperation" } })
+            m.assertNotInvalid(calls)
+            m.assertArrayCount(calls, 1)
+            m.assertEqual(calls[0].event.operationKey, "   ")
+        end sub
+
+        @it("does not dispatch startOperation with a non-string operationKey")
+        sub _()
+            fakeName = IG_GetString(32)
+
+            m.testedNode@.startOperation(fakeName, 42)
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertNoInteractions(), "")
+        end sub
+
+        @it("does not dispatch failOperation with an invalid failure reason")
+        sub _()
+            fakeName = IG_GetString(32)
+
+            m.testedNode@.failOperation(fakeName, "invalid_reason")
+            m.assertTrue(m.flushRumAgentEvents())
+
+            m.assertEqual(m.mockRumScope@.assertNoInteractions(), "")
+        end sub
+    end class
+end namespace
