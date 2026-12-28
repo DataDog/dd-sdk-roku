@@ -339,6 +339,8 @@ namespace tests
 
             m.testedNode@.reportUserActivity()
             m.assertTrue(m.flushRumAgentEvents())
+            firstCalls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "userActivity" } })
+            m.assertArrayCount(firstCalls, 1)
             waitForDuration(5)
             m.testedNode@.reportUserActivity()
             m.assertTrue(m.flushRumAgentEvents())
@@ -353,6 +355,8 @@ namespace tests
 
             m.testedNode@.reportUserActivity()
             m.assertTrue(m.flushRumAgentEvents())
+            firstCalls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "userActivity" } })
+            m.assertArrayCount(firstCalls, 1)
             waitForDuration(50)
             m.testedNode@.reportUserActivity()
             m.assertTrue(m.flushRumAgentEvents())
