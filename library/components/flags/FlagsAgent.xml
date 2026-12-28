@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 
+Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Copyright 2022-Today Datadog, Inc.
+-->
+<component name="FlagsAgent" extends="Task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://devtools.web.roku.com/schema/RokuSceneGraph.xsd">
+
+    <script type="text/brightscript" uri="pkg:/components/flags/FlagsAgent.bs" />
+
+    <interface>
+        <!-- The normalized flags configuration (see flagsNormalizeConfiguration) -->
+        <field id="configuration" type="assocarray" />
+        <field id="clientName" type="string" value="default" />
+
+        <!-- Inputs, written by the FlagsClient -->
+        <field id="setContext" type="assocarray" alwaysNotify="true" />
+        <field id="trackExposure" type="assocarray" alwaysNotify="true" />
+        <field id="trackEvaluations" type="array" alwaysNotify="true" />
+
+        <!-- Outputs, observed by the FlagsClient -->
+        <field id="snapshot" type="assocarray" alwaysNotify="true" />
+        <field id="status" type="assocarray" alwaysNotify="true" />
+        <field id="contextResult" type="assocarray" alwaysNotify="true" />
+
+        <!-- Dependency Injection -->
+        <field id="uploader" type="node" />
+        <field id="fetcher" type="node" />
+        <field id="exposureWriter" type="node" />
+        <field id="evaluationWriter" type="node" />
+    </interface>
+
+</component>

@@ -122,6 +122,19 @@ function addTelemetryErrorEvent(exception as object) as object
 end function
 
 ' ----------------------------------------------------------------
+' @param name (string) the feature flag key
+' @param value (dynamic) the value of the evaluated flag
+' @return (object) an event describing an addFeatureFlagEvaluation action
+' ----------------------------------------------------------------
+function addFeatureFlagEvaluationEvent(name as string, value as dynamic) as object
+    return {
+        eventType: "addFeatureFlagEvaluation"
+        name: name
+        value: value
+    }
+end function
+
+' ----------------------------------------------------------------
 ' @param message (string) the message
 ' @return (object) an event describing an addTelemetryDebugEvent action
 ' ----------------------------------------------------------------

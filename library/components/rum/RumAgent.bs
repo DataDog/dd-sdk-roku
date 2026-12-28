@@ -32,6 +32,7 @@ sub init()
     m.top.observeFieldScoped("succeedOperation", m.port)
     m.top.observeFieldScoped("failOperation", m.port)
     m.top.observeFieldScoped("reportOperations", m.port)
+    m.top.observeFieldScoped("addFeatureFlagEvaluation", m.port)
 
     m.top.functionName = "rumAgentLoop"
 
@@ -76,6 +77,8 @@ sub rumAgentLoop()
                 __onFailOperation(msg.getData())
             else if(fieldName = "reportOperations")
                 __onReportOperations(msg.getData())
+            else if(fieldName = "addFeatureFlagEvaluation")
+                __onAddFeatureFlagEvaluation(msg.getData())
             end if
         else 
             ddLogWarning("Unexpected message " + msgType + ": " + FormatJson(msg))
@@ -266,6 +269,23 @@ sub __onAddResources(events as dynamic)
             end if
         end for
     end if
+end sub
+
+' ----------------------------------------------------------------
+' Adds a feature flag evaluation to the active view
+' @param name (string) the feature flag key
+' @param value (dynamic) the value of the evaluated flag
+' ----------------------------------------------------------------
+sub addFeatureFlagEvaluation(name as string, value as dynamic)
+    m.top.addFeatureFlagEvaluation = addFeatureFlagEvaluationEvent(name, value)
+end sub
+
+' ----------------------------------------------------------------
+' Private: Handles addFeatureFlagEvaluation field change event
+' @param event (object) the addFeatureFlagEvaluation event data
+' ----------------------------------------------------------------
+sub __onAddFeatureFlagEvaluation(event as object)
+    m.rumScope@.handleEvent(event, m.writer)
 end sub
 
 ' ----------------------------------------------------------------

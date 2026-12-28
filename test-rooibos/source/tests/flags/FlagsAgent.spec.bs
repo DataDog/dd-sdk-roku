@@ -1,0 +1,314 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+'*****************************************************************
+'* Runs a real FlagsAgent Task with mock dependencies. After each
+'* input, the test waits on a port until the agent stops sending
+'* updates (see flagsTestSettle).
+'*****************************************************************
+namespace tests
+    @suite("FlagsAgent")
+    class FlagsAgentTests extends rooibos.BaseTestSuite
+
+        @describe("FlagsAgent")
+
+        @afterEach
+        sub stopTestedNode()
+            FlagsAgentTest__stop(m.t)
+            m.t = invalid
+        end sub
+
+        @it("WhenSetup_ThenRegisterExposureAndEvaluationTracks")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            tracks = m.t.mockUploader.tracks
+            exposures = invalid
+            evaluations = invalid
+            for each id in tracks
+                if (tracks[id].trackType = "exposures")
+                    exposures = tracks[id]
+                else if (tracks[id].trackType = "flagevaluation")
+                    evaluations = tracks[id]
+                end if
+            end for
+            m.assertNotInvalid(exposures)
+            m.assertEqual(exposures.url, "https://browser-intake-datadoghq.com/api/v2/exposures")
+            m.assertEqual(exposures.queryParams.ddsource, "roku")
+            m.assertEqual(exposures.contentType, "text/plain;charset=UTF-8")
+            m.assertNotInvalid(evaluations)
+            m.assertEqual(evaluations.url, "https://browser-intake-datadoghq.com/api/v2/flagevaluation")
+            m.assertEqual(evaluations.contentType, "application/json")
+            m.assertEqual(evaluations.payloadPostfix, "]}")
+            m.assertEqual(m.t.mockExposureWriter.payloadSeparator, chr(10))
+            m.assertEqual(m.t.mockEvaluationWriter.payloadSeparator, ",")
+        end sub
+
+        @it("WhenSetContext_ThenSendRequestAndReconcile")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+
+            ' When
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+
+            ' Then
+            requests = m.t.mockFetcher.requests
+            m.assertArrayCount(requests, 1)
+            m.assertEqual(requests[0].seq, 1)
+            m.assertEqual(requests[0].url, "https://compute.ff-cdn.datadoghq.com/precompute-assignments")
+            m.assertEqual(requests[0].headers["dd-client-token"], m.t.configuration.clientToken)
+            body = ParseJson(requests[0].body)
+            m.assertEqual(body.data.attributes.subject.targeting_key, "user-1")
+            m.assertEqual(m.t.testedNode.status.state, "reconciling")
+            m.assertEqual(m.t.testedNode.status.event, "reconciling")
+        end sub
+
+        @it("WhenResponseSucceeds_ThenPublishSnapshotAndReady")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+
+            ' Given
+            FlagsAgentTest__setContext(m.t, 7, "user-1")
+
+            ' When
+            FlagsAgentTest__respond(m.t, 1, 200, FlagsAgentTest__responseBody())
+
+            ' Then
+            m.assertEqual(m.t.testedNode.status.state, "ready")
+            m.assertEqual(m.t.testedNode.status.event, "ready")
+            m.assertEqual(m.t.testedNode.contextResult.requestId, 7)
+            m.assertTrue(m.t.testedNode.contextResult.success)
+            published = m.t.testedNode.snapshot
+            m.assertFalse(published.cached)
+            snapshot = datadogroku_flagsDeserializeSnapshot(published.json, invalid, invalid)
+            m.assertNotInvalid(snapshot)
+            m.assertEqual(snapshot.flags["my-flag"].variationKey, "on")
+            m.assertEqual(snapshot.context.targetingKey, "user-1")
+            m.assertEqual(datadogroku_flagsStoreRead(m.t.clientName), published.json)
+        end sub
+
+        @it("WhenLateResponse_ThenDropIt")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+
+            ' Given
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+            FlagsAgentTest__setContext(m.t, 2, "user-2")
+
+            ' When
+            m.t.mockFetcher.response = { seq: 1, status: 200, body: FlagsAgentTest__responseBody(), selectionIgnored: "", failure: "" }
+            flagsTestSettle(m.t.port, 500)
+
+            ' Then
+            m.assertEqual(m.t.testedNode.status.state, "reconciling")
+            FlagsAgentTest__respond(m.t, 2, 200, FlagsAgentTest__responseBody())
+            m.assertEqual(m.t.testedNode.status.state, "ready")
+            m.assertEqual(m.t.testedNode.contextResult.requestId, 2)
+            snapshot = datadogroku_flagsDeserializeSnapshot(m.t.testedNode.snapshot.json, invalid, invalid)
+            m.assertEqual(snapshot.context.targetingKey, "user-2")
+        end sub
+
+        @it("WhenRequestFails_ThenError")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+            FlagsAgentTest__respond(m.t, 1, 500, "")
+            m.assertEqual(m.t.testedNode.status.state, "error")
+            m.assertFalse(m.t.testedNode.contextResult.success)
+            m.assertEqual(m.t.testedNode.contextResult.error, "networkError")
+            m.assertEqual(m.t.testedNode.snapshot.errorCode, "PROVIDER_NOT_READY")
+        end sub
+
+        @it("WhenAuthorizationFails_ThenAssignmentAuthorizationFailed")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+            FlagsAgentTest__respond(m.t, 1, 401, "{""errors"":[{""code"":""ASSIGNMENT_AUTHORIZATION_FAILED""}]}")
+            m.assertEqual(m.t.testedNode.status.state, "error")
+            m.assertEqual(m.t.testedNode.contextResult.error, "assignmentAuthorizationFailed")
+            m.assertEqual(m.t.testedNode.snapshot.errorCode, "GENERAL")
+        end sub
+
+        @it("WhenRefreshFailsForSameContext_ThenStale")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+
+            ' Given
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+            FlagsAgentTest__respond(m.t, 1, 200, FlagsAgentTest__responseBody())
+
+            ' When
+            FlagsAgentTest__setContext(m.t, 2, "user-1")
+            FlagsAgentTest__respond(m.t, 2, 503, "")
+
+            ' Then
+            m.assertEqual(m.t.testedNode.status.state, "stale")
+            m.assertEqual(m.t.testedNode.contextResult.error, "networkError")
+            m.assertNotEmpty(m.t.testedNode.snapshot.json)
+        end sub
+
+        @it("WhenInvalidContext_ThenErrorWithInvalidContext")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            FlagsAgentTest__setContext(m.t, 1, 42)
+            m.assertArrayCount(m.t.mockFetcher.requests, 0)
+            m.assertEqual(m.t.testedNode.status.state, "error")
+            m.assertEqual(m.t.testedNode.contextResult.error, "invalidContext")
+            m.assertEqual(m.t.testedNode.snapshot.errorCode, "INVALID_CONTEXT")
+        end sub
+
+        @it("WhenInitializationTimesOut_ThenFailAndLateSuccessIsReady")
+        sub _()
+            m.t = FlagsAgentTest__start({ initializationTimeout: 100 }, false)
+
+            ' Given
+            FlagsAgentTest__setContext(m.t, 1, "user-1")
+
+            ' When the timeout fires
+            if (m.t.testedNode.contextResult = invalid)
+                flagsTestSettle(m.t.port)
+            end if
+
+            ' Then
+            m.assertEqual(m.t.testedNode.contextResult.error, "initializationTimedOut")
+            m.assertEqual(m.t.testedNode.status.state, "error")
+            FlagsAgentTest__respond(m.t, 1, 200, FlagsAgentTest__responseBody())
+            m.assertEqual(m.t.testedNode.status.state, "ready")
+            m.assertEqual(m.t.testedNode.contextResult.error, "initializationTimedOut")
+        end sub
+
+        @it("WhenTrackExposure_ThenWriteEvent")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            m.t.testedNode.trackExposure = { timestamp: 1, flag: { key: "my-flag" } }
+            flagsTestSettle(m.t.port)
+            events = m.t.mockExposureWriter.events
+            m.assertArrayCount(events, 1)
+            m.assertEqual(ParseJson(events[0]).flag.key, "my-flag")
+        end sub
+
+        @it("WhenTrackEvaluations_ThenWriteRows")
+        sub _()
+            m.t = FlagsAgentTest__start({}, false)
+            m.t.testedNode.trackEvaluations = [{ flag: { key: "a" } }, { flag: { key: "b" } }]
+            flagsTestSettle(m.t.port)
+            events = m.t.mockEvaluationWriter.events
+            m.assertArrayCount(events, 1)
+            rows = ParseJson("[" + events[0] + "]")
+            m.assertArrayCount(rows, 2)
+            m.assertEqual(rows[1].flag.key, "b")
+        end sub
+
+        @it("WhenCachedSnapshotExists_ThenRestoreAsCached")
+        sub _()
+            m.t = FlagsAgentTest__start({}, true)
+            published = m.t.testedNode.snapshot
+            m.assertNotInvalid(published)
+            m.assertTrue(published.cached)
+            snapshot = datadogroku_flagsDeserializeSnapshot(published.json, invalid, invalid)
+            m.assertNotInvalid(snapshot.flags["my-flag"])
+            m.assertEqual(m.t.testedNode.status.state, "notReady")
+        end sub
+    end class
+end namespace
+
+' ----------------------------------------------------------------
+' Starts a FlagsAgent with mock dependencies, and waits until its setup is done
+' @param overrides (object) configuration fields to change
+' @param withCache (boolean) true to write a cached snapshot first
+' @return (object) the test state
+' ----------------------------------------------------------------
+function FlagsAgentTest__start(overrides as object, withCache as boolean) as object
+    suite = {}
+    configuration = { clientToken: "pub" + flagsTestString(32), site: "us1", env: "test", service: "svc", version: "1.0" }
+    configuration.append(overrides)
+    suite.configuration = datadogroku_flagsNormalizeConfiguration(configuration)
+    suite.clientName = "agent-test"
+    ' In brs-node, the test thread cannot read or write the files of a folder that a Task thread created.
+    ' So the test creates the cache folder before the agent writes to it.
+    datadogroku_mkDirs(datadogroku_flagsStoreFolder())
+    DeleteFile(datadogroku_flagsStorePath(suite.clientName))
+    if (withCache)
+        config = suite.configuration
+        snapshot = {
+            flags: datadogroku_flagsParseAssignments(ParseJson(FlagsAgentTest__responseBody()).data.attributes.flags),
+            context: { targetingKey: "user-1", attributes: {} },
+            requestDate: datadogroku_getTimestamp(),
+            selection: invalid,
+            observeFullEvaluationData: false
+        }
+        scope = datadogroku_flagsStoreScope(config.site, config.env, config.clientToken)
+        datadogroku_flagsStoreWrite(suite.clientName, datadogroku_flagsSerializeSnapshot(snapshot, scope))
+    end if
+
+    suite.mockUploader = CreateObject("roSGNode", "MockFlagsUploaderTask")
+    suite.mockFetcher = CreateObject("roSGNode", "MockFlagsFetcherTask")
+    suite.mockExposureWriter = CreateObject("roSGNode", "MockFlagsWriterTask")
+    suite.mockEvaluationWriter = CreateObject("roSGNode", "MockFlagsWriterTask")
+
+    suite.testedNode = CreateObject("roSGNode", "datadogroku_FlagsAgent")
+    suite.testedNode.setFields({
+        configuration: suite.configuration,
+        clientName: suite.clientName,
+        uploader: suite.mockUploader,
+        fetcher: suite.mockFetcher,
+        exposureWriter: suite.mockExposureWriter,
+        evaluationWriter: suite.mockEvaluationWriter
+    })
+
+    ' Every output of the agent wakes up the test
+    suite.port = CreateObject("roMessagePort")
+    for each field in ["status", "snapshot", "contextResult"]
+        suite.testedNode.observeFieldScoped(field, suite.port)
+    end for
+    suite.mockFetcher.observeFieldScoped("requests", suite.port)
+    suite.mockExposureWriter.observeFieldScoped("events", suite.port)
+    suite.mockEvaluationWriter.observeFieldScoped("events", suite.port)
+
+    suite.testedNode.control = "RUN"
+    ' The setup ends when the agent publishes its first status. In brs-node, a Task thread can take seconds to start
+    flagsTestSettle(suite.port, 15000)
+    return suite
+end function
+
+' ----------------------------------------------------------------
+' Stops the agent and deletes its cache
+' @param suite (dynamic) the test state, or invalid
+' ----------------------------------------------------------------
+sub FlagsAgentTest__stop(suite as dynamic)
+    if (suite = invalid)
+        return
+    end if
+    DeleteFile(datadogroku_flagsStorePath(suite.clientName))
+    suite.testedNode.control = "STOP"
+end sub
+
+' ----------------------------------------------------------------
+' @return (string) a precompute response with one boolean flag
+' ----------------------------------------------------------------
+function FlagsAgentTest__responseBody() as string
+    return "{""data"":{""attributes"":{""createdAt"":""2026-01-01T00:00:00Z"",""flags"":{""my-flag"":{""allocationKey"":""alloc"",""variationKey"":""on"",""variationType"":""boolean"",""variationValue"":true,""reason"":""TARGETING_MATCH"",""doLog"":true}}}}}"
+end function
+
+' ----------------------------------------------------------------
+' Sets the evaluation context, and waits until the agent handled it
+' @param suite (object) the test state
+' @param requestId (integer) the request identifier
+' @param targetingKey (dynamic) the targeting key
+' ----------------------------------------------------------------
+sub FlagsAgentTest__setContext(suite as object, requestId as integer, targetingKey as dynamic)
+    suite.testedNode.setContext = { requestId: requestId, context: { targetingKey: targetingKey, attributes: { plan: "pro" } } }
+    flagsTestSettle(suite.port)
+end sub
+
+' ----------------------------------------------------------------
+' Sends a fetcher response, and waits until the agent handled it
+' @param suite (object) the test state
+' @param seq (integer) the request sequence number
+' @param status (integer) the HTTP status
+' @param body (string) the response body
+' ----------------------------------------------------------------
+sub FlagsAgentTest__respond(suite as object, seq as integer, status as integer, body as string)
+    suite.mockFetcher.response = { seq: seq, status: status, body: body, selectionIgnored: "", failure: "" }
+    flagsTestSettle(suite.port)
+end sub

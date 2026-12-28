@@ -4,9 +4,16 @@
 
 ' ----------------------------------------------------------------
 ' Initializes the feature flags of the sample app
-' Feature flags are not available yet, so this does nothing.
-' @param _credentials (object) the content of credentials.json
-' @param _globalNode (object) the global node
+' @param credentials (object) the content of credentials.json
+' @param globalNode (object) the global node
 ' ----------------------------------------------------------------
-sub sampleInitializeFlags(_credentials as object, _globalNode as object)
+sub sampleInitializeFlags(credentials as object, globalNode as object)
+    datadogroku_initializeFlags({
+        clientToken: credentials.datadogClientToken,
+        site: credentials.site,
+        env: credentials.flagsEnv ?? "prod",
+        service: "com.datadog.roku.sample",
+        evaluationFlushInterval: 10,
+        staleAfter: 3600
+    }, globalNode)
 end sub
