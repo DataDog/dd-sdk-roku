@@ -1,0 +1,156 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("rumTelemetryScope")
+    class RumTelemetryScopeTests extends DatadogBaseTestSuite
+
+        private mockWriter = invalid
+        private testedScope = invalid
+        private fakeRumContext = invalid
+
+        protected override sub beforeEach()
+            m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+
+            m.fakeRumContext = {
+                applicationId: IG_GetString(32),
+                sessionId: IG_GetString(32),
+                viewId: IG_GetString(32),
+                actionId: IG_GetString(32)
+            }
+            m.global.addFields({ datadogRumContext: {} })
+            m.global.setField("datadogRumContext", {})
+
+            m.testedScope = CreateObject("roSGNode", "datadogroku_RumTelemetryScope")
+        end sub
+
+        protected override sub afterEach()
+            m.mockWriter = invalid
+            m.testedScope = invalid
+            if (m.global <> invalid and m.global.hasField("datadogRumContext"))
+                m.global.setField("datadogRumContext", {})
+            end if
+        end sub
+
+        private function readSingleTelemetryEvent() as dynamic
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            if (not m.assertArrayCount(updates, 1))
+                return invalid
+            end if
+            telemetryEvent = ParseJson(updates[0])
+            if (not m.assertNotInvalid(telemetryEvent))
+                return invalid
+            end if
+            return telemetryEvent
+        end function
+
+        private sub assertBaseTelemetryEvent(telemetryEvent as object, beforeCall& as longinteger, afterCall& as longinteger)
+            m.assertEqual(telemetryEvent.application.id, m.fakeRumContext.applicationId)
+            m.assertInRange(telemetryEvent.date, beforeCall&, afterCall&)
+            m.assertEqual(telemetryEvent.service, "dd-sdk-roku")
+            m.assertEqual(telemetryEvent.session.id, m.fakeRumContext.sessionId)
+            m.assertEqual(telemetryEvent.source, "roku")
+            m.assertEqual(telemetryEvent.type, "telemetry")
+            m.assertEqual(telemetryEvent.version, datadogroku_sdkVersion())
+            m.assertEqual(telemetryEvent.view.id, m.fakeRumContext.viewId)
+            m.assertEqual(telemetryEvent.action.id, m.fakeRumContext.actionId)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("handleEvent")
+        '----------------------------------------------------------------
+
+        @it("writes a configuration telemetry event")
+        sub _()
+            fakeSampleRate = IG_GetInteger(100)
+            fakeConfigEvent = {
+                mock: "event",
+                eventType: "telemetryConfig",
+                configuration: { sessionSampleRate: fakeSampleRate }
+            }
+            m.global.setField("datadogRumContext", m.fakeRumContext)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedScope@.handleEvent(fakeConfigEvent, m.mockWriter)
+            afterCall& = datadogroku_getTimestamp()
+
+            configEvent = m.readSingleTelemetryEvent()
+            if (configEvent = invalid)
+                return
+            end if
+            m.assertBaseTelemetryEvent(configEvent, beforeCall&, afterCall&)
+            m.assertEqual(configEvent.telemetry.type, "configuration")
+            m.assertEqual(configEvent.telemetry.configuration.session_sample_rate, fakeSampleRate)
+        end sub
+
+        @it("writes a debug telemetry event")
+        sub _()
+            fakeMessage = IG_GetString(32)
+            fakeDebugEvent = {
+                mock: "event",
+                eventType: "telemetryDebug",
+                message: fakeMessage
+            }
+            m.global.setField("datadogRumContext", m.fakeRumContext)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedScope@.handleEvent(fakeDebugEvent, m.mockWriter)
+            afterCall& = datadogroku_getTimestamp()
+
+            debugEvent = m.readSingleTelemetryEvent()
+            if (debugEvent = invalid)
+                return
+            end if
+            m.assertBaseTelemetryEvent(debugEvent, beforeCall&, afterCall&)
+            m.assertEqual(debugEvent.telemetry.type, "log")
+            m.assertEqual(debugEvent.telemetry.status, "debug")
+            m.assertEqual(debugEvent.telemetry.message, fakeMessage)
+        end sub
+
+        @it("writes an error telemetry event")
+        sub _()
+            fakeMessage = IG_GetString(128)
+            fakeErrorNumber = IG_GetInteger(256)
+            fakeBacktrace = IG_GetBacktrace()
+            fakeException = {
+                number: fakeErrorNumber,
+                message: fakeMessage,
+                backtrace: fakeBacktrace
+            }
+            fakeErrorEvent = {
+                mock: "event",
+                eventType: "telemetryError",
+                exception: fakeException
+            }
+            m.global.setField("datadogRumContext", m.fakeRumContext)
+
+            beforeCall& = datadogroku_getTimestamp()
+            m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
+            afterCall& = datadogroku_getTimestamp()
+
+            errorEvent = m.readSingleTelemetryEvent()
+            if (errorEvent = invalid)
+                return
+            end if
+            m.assertBaseTelemetryEvent(errorEvent, beforeCall&, afterCall&)
+            m.assertEqual(errorEvent.telemetry.type, "log")
+            m.assertEqual(errorEvent.telemetry.status, "error")
+            m.assertEqual(errorEvent.telemetry.message, fakeMessage)
+            m.assertEqual(errorEvent.telemetry.error.stack, datadogroku_backtraceToString(fakeBacktrace))
+            m.assertEqual(errorEvent.telemetry.error.kind, "&h" + datadogroku_decToHex(fakeErrorNumber))
+        end sub
+
+        @it("does nothing when error event is missing exception data")
+        sub _()
+            fakeErrorEvent = { mock: "event", eventType: "telemetryError" }
+            m.global.setField("datadogRumContext", m.fakeRumContext)
+
+            m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+        end sub
+
+    end class
+end namespace

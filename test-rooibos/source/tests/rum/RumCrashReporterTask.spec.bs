@@ -1,0 +1,413 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("rumCrashReporterTask")
+    class RumCrashReporterTaskTests extends DatadogBaseTestSuite
+
+        private mockWriter = invalid
+        private testedTask = invalid
+
+        private fakeInstanceId = ""
+        private fakeGlobalUserInfo = invalid
+        private fakeGlobalContext = invalid
+        private fakeDevice = invalid
+        private fakeOs = invalid
+
+        protected override sub beforeEach()
+            m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+
+            m.fakeInstanceId = IG_GetString(32)
+            m.fakeGlobalUserInfo = {
+                id: IG_GetString(16),
+                name: IG_GetString(16),
+                email: IG_GetString(16) + "@" + IG_GetString(16) + ".com"
+            }
+            m.fakeGlobalContext = {}
+            for i = 1 to 5
+                m.fakeGlobalContext[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeGlobalUserInfo[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+            end for
+            m.fakeDevice = {
+                type: "tv",
+                name: IG_GetString(16),
+                model: IG_GetString(16),
+                brand: "Roku"
+            }
+            m.fakeOs = {
+                name: "Roku",
+                version: IG_GetString(8),
+                version_major: IG_GetString(4)
+            }
+
+            m.global.addFields({
+                datadogIgnoredExitEvents: [],
+                datadogContext: {}
+            })
+            m.global.setField("datadogIgnoredExitEvents", [
+                "EXIT_UNKNOWN",
+                "EXIT_POWER_MODE",
+                "EXIT_IDLE_AUTO_EXIT",
+                "EXIT_DIAL_DELETE",
+                "EXIT_USER_KILL",
+                "EXIT_USER_NAV"
+            ])
+            m.global.setField("datadogContext", m.fakeGlobalContext)
+
+            m.testedTask = CreateObject("roSGNode", "datadogroku_RumCrashReporterTask")
+            m.testedTask.writer = m.mockWriter
+            m.testedTask.instanceId = m.fakeInstanceId
+
+            folder = datadogroku_trackFolderPath("rum")
+            m.deleteRecursive(CreateObject("roFileSystem"), folder)
+            datadogroku_mkDirs(folder)
+        end sub
+
+        protected override sub afterEach()
+            if (m.testedTask <> invalid)
+                m.testedTask.control = "STOP"
+                waitForTaskStop(m.testedTask, 1000)
+                m.testedTask.writer = invalid
+                m.testedTask = invalid
+            end if
+            m.mockWriter = invalid
+            if (m.global <> invalid)
+                if (m.global.hasField("datadogIgnoredExitEvents"))
+                    m.global.setField("datadogIgnoredExitEvents", [])
+                end if
+                if (m.global.hasField("datadogContext"))
+                    m.global.setField("datadogContext", {})
+                end if
+            end if
+            m.deleteRecursive(CreateObject("roFileSystem"), datadogroku_trackFolderPath("rum"))
+        end sub
+
+        private sub deleteRecursive(fs as object, path as string)
+            if (not fs.Exists(path))
+                return
+            end if
+
+            stat = fs.Stat(path)
+            if (stat <> invalid and stat.type = "directory")
+                entries = fs.GetDirectoryListing(path)
+                if (entries <> invalid)
+                    for each entry in entries
+                        m.deleteRecursive(fs, path + "/" + entry)
+                    end for
+                end if
+            end if
+            fs.Delete(path)
+        end sub
+
+        private function randomCrashExitStatus() as string
+            return IG_GetOneOf([
+                "EXIT_BRIGHTSCRIPT_CRASH",
+                "EXIT_BRIGHTSCRIPT_TIMEOUT",
+                "EXIT_GRAPHICS_NOT_RELEASED",
+                "EXIT_SIGNAL_TIMEOUT",
+                "EXIT_OUT_OF_MEMORY",
+                "EXIT_MEM_LIMIT_EXCEEDED_FG",
+                "EXIT_MEM_LIMIT_EXCEEDED_BG"
+            ])
+        end function
+
+        private function createFakePreviousViewEvent(includeIsActive = false as boolean) as object
+            view = {
+                id: IG_GetString(16),
+                url: IG_GetString(16),
+                name: IG_GetString(16),
+                time_spent: IG_GetInteger(),
+                action: { count: IG_GetInteger() },
+                error: { count: IG_GetInteger() },
+                resource: { count: IG_GetInteger() }
+            }
+            if (includeIsActive)
+                view.is_active = true
+            end if
+            return {
+                _dd: {
+                    document_version: IG_GetInteger()
+                },
+                application: {
+                    id: IG_GetString(16)
+                },
+                context: m.global.datadogContext,
+                date: IG_GetLongInteger(),
+                device: m.fakeDevice,
+                os: m.fakeOs,
+                service: m.fakeGlobalContext,
+                session: {
+                    has_replay: false,
+                    id: IG_GetString(16),
+                    type: "user"
+                },
+                source: IG_GetString(16),
+                type: "view",
+                usr: m.fakeGlobalUserInfo,
+                version: IG_GetString(16),
+                view: view
+            }
+        end function
+
+        private sub assertValueEqual(actual as dynamic, expected as dynamic)
+            if (rooibos.common.isFloat(expected) or rooibos.common.isDouble(expected))
+                m.assertCloseTo(actual, expected)
+            else
+                m.assertEqual(actual, expected)
+            end if
+        end sub
+
+        private sub assertAssocArrayEqual(actual as dynamic, expected as object)
+            if (not m.assertAAHasKeys(actual, expected.keys()))
+                return
+            end if
+            m.assertEqual(actual.count(), expected.count())
+            for each key in expected
+                m.assertValueEqual(actual[key], expected[key])
+            end for
+        end sub
+
+        private sub runCrashReporterAndWait()
+            m.testedTask.control = "RUN"
+            m.assertTrue(waitForTaskStop(m.testedTask, 2000, 10))
+        end sub
+
+        private sub assertFullCrashAndViewEvents(updates as object, fakePreviousViewEvent as object, expectedExitStatus as string, expectedStack as string)
+            if (not m.assertArrayCount(updates, 2))
+                return
+            end if
+
+            errorEvent = ParseJson(updates[0])
+            if (not m.assertNotInvalid(errorEvent))
+                return
+            end if
+            m.assertEqual(errorEvent.application.id, fakePreviousViewEvent.application.id)
+            m.assertEqual(errorEvent.date, fakePreviousViewEvent.date + 100)
+            m.assertAssocArrayEqual(errorEvent.service, fakePreviousViewEvent.service)
+            m.assertEqual(errorEvent.session.has_replay, false)
+            m.assertEqual(errorEvent.session.id, fakePreviousViewEvent.session.id)
+            m.assertEqual(errorEvent.session.type, "user")
+            m.assertEqual(errorEvent.source, "roku")
+            m.assertEqual(errorEvent.type, "error")
+            m.assertEqual(errorEvent.version, fakePreviousViewEvent.version)
+            m.assertEqual(errorEvent.device, fakePreviousViewEvent.device)
+            m.assertEqual(errorEvent.os, fakePreviousViewEvent.os)
+            m.assertEqual(errorEvent.view.id, fakePreviousViewEvent.view.id)
+            m.assertEqual(errorEvent.view.name, fakePreviousViewEvent.view.name)
+            m.assertEqual(errorEvent.view.url, fakePreviousViewEvent.view.url)
+            m.assertNotEmpty(errorEvent.error.id)
+            m.assertEqual(errorEvent.error.message, "Channel stopped unexpectedly")
+            m.assertEqual(errorEvent.error.source, "source")
+            m.assertEqual(errorEvent.error.source_type, "roku")
+            m.assertEqual(errorEvent.error.stack, expectedStack)
+            m.assertEqual(errorEvent.error.is_crash, true)
+            m.assertEqual(errorEvent.error.type, expectedExitStatus)
+            m.assertAssocArrayEqual(errorEvent.context, fakePreviousViewEvent.context)
+
+            viewEvent = ParseJson(updates[1])
+            if (not m.assertNotInvalid(viewEvent))
+                return
+            end if
+            m.assertEqual(viewEvent._dd.document_version, fakePreviousViewEvent._dd.document_version + 1)
+            m.assertEqual(viewEvent.application.id, fakePreviousViewEvent.application.id)
+            m.assertEqual(viewEvent.date, fakePreviousViewEvent.date)
+            m.assertAssocArrayEqual(viewEvent.service, fakePreviousViewEvent.service)
+            m.assertEqual(viewEvent.session.has_replay, false)
+            m.assertEqual(viewEvent.session.id, fakePreviousViewEvent.session.id)
+            m.assertEqual(viewEvent.session.type, "user")
+            m.assertEqual(viewEvent.source, fakePreviousViewEvent.source)
+            m.assertEqual(viewEvent.type, "view")
+            m.assertEqual(viewEvent.version, fakePreviousViewEvent.version)
+            m.assertEqual(viewEvent.view.id, fakePreviousViewEvent.view.id)
+            m.assertEqual(viewEvent.view.name, fakePreviousViewEvent.view.name)
+            m.assertEqual(viewEvent.view.is_active, false)
+            m.assertEqual(viewEvent.view.time_spent, fakePreviousViewEvent.view.time_spent + 100000000)
+            m.assertEqual(viewEvent.view.url, fakePreviousViewEvent.view.url)
+            m.assertEqual(viewEvent.view.action.count, fakePreviousViewEvent.view.action.count)
+            m.assertEqual(viewEvent.view.error.count, fakePreviousViewEvent.view.error.count + 1)
+            m.assertEqual(viewEvent.view.crash.count, 1)
+            m.assertEqual(viewEvent.view.resource.count, fakePreviousViewEvent.view.resource.count)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("crash reporting")
+        '----------------------------------------------------------------
+
+        @it("writes error and view events when exit reason is a crash")
+        sub _()
+            fakeExitStatus = m.randomCrashExitStatus()
+            fakePreviousViewEvent = m.createFakePreviousViewEvent(true)
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertFullCrashAndViewEvents(updates, fakePreviousViewEvent, fakeExitStatus, "")
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("writes error with console log stack and view events when exit reason is a crash")
+        sub _()
+            fakeExitStatus = m.randomCrashExitStatus()
+            fakePreviousViewEvent = m.createFakePreviousViewEvent(true)
+            fakeConsoleLog = IG_GetString(128)
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeExitStatus
+            m.testedTask.lastExitConsoleLog = fakeConsoleLog
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertFullCrashAndViewEvents(updates, fakePreviousViewEvent, fakeExitStatus, fakeConsoleLog)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("writes error and view events when exit reason is unknown and not in ignore list")
+        sub _()
+            fakeUnknownExitStatus = "EXIT_SOME_NEW_FIRMWARE_STATUS"
+            fakePreviousViewEvent = m.createFakePreviousViewEvent()
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeUnknownExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            if (not m.assertArrayCount(updates, 2))
+                return
+            end if
+            errorEvent = ParseJson(updates[0])
+            if (not m.assertNotInvalid(errorEvent))
+                return
+            end if
+            m.assertEqual(errorEvent.error.type, fakeUnknownExitStatus)
+            m.assertEqual(errorEvent.error.is_crash, true)
+            m.assertAssocArrayEqual(errorEvent.context, fakePreviousViewEvent.context)
+            m.assertEqual(errorEvent.device, fakePreviousViewEvent.device)
+            m.assertEqual(errorEvent.os, fakePreviousViewEvent.os)
+
+            viewEvent = ParseJson(updates[1])
+            if (not m.assertNotInvalid(viewEvent))
+                return
+            end if
+            m.assertEqual(viewEvent.view.is_active, false)
+
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("ignored and invalid cases")
+        '----------------------------------------------------------------
+
+        @it("does nothing and keeps file when last view belongs to current session")
+        sub _()
+            fakeExitStatus = m.randomCrashExitStatus()
+            fakePreviousViewEvent = m.createFakePreviousViewEvent()
+            lastViewFilePath = datadogroku_lastViewEventFilePath(m.fakeInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileExists(lastViewFilePath)
+        end sub
+
+        @it("does nothing and deletes file when exit reason is in default ignore list")
+        sub _()
+            fakeIgnoredExitStatus = IG_GetOneOf([
+                "EXIT_UNKNOWN",
+                "EXIT_POWER_MODE",
+                "EXIT_IDLE_AUTO_EXIT",
+                "EXIT_DIAL_DELETE",
+                "EXIT_USER_KILL",
+                "EXIT_USER_NAV"
+            ])
+            fakePreviousViewEvent = m.createFakePreviousViewEvent()
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeIgnoredExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("does nothing and deletes file when exit reason is in custom ignore list")
+        sub _()
+            fakeCustomIgnoredStatus = "EXIT_BRIGHTSCRIPT_CRASH"
+            m.global.datadogIgnoredExitEvents = [fakeCustomIgnoredStatus]
+            fakePreviousViewEvent = m.createFakePreviousViewEvent()
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeCustomIgnoredStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("does nothing and deletes file when exit reason is empty")
+        sub _()
+            fakePreviousViewEvent = m.createFakePreviousViewEvent()
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = ""
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("does nothing when last view file is missing")
+        sub _()
+            fakeExitStatus = m.randomCrashExitStatus()
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            m.assertFileNotExists(lastViewFilePath)
+            m.testedTask.lastExitOrTerminationReason = fakeExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+        @it("does nothing and deletes file when last view file is invalid")
+        sub _()
+            fakeExitStatus = m.randomCrashExitStatus()
+            fakePreviousViewEvent = {
+                invalid_attribute: IG_GetString(16)
+            }
+            previousInstanceId = IG_GetString(32)
+            lastViewFilePath = datadogroku_lastViewEventFilePath(previousInstanceId)
+            WriteAsciiFile(lastViewFilePath, FormatJson(fakePreviousViewEvent))
+            m.testedTask.lastExitOrTerminationReason = fakeExitStatus
+
+            m.runCrashReporterAndWait()
+
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            m.assertArrayCount(updates, 0)
+            m.assertFileNotExists(lastViewFilePath)
+        end sub
+
+    end class
+end namespace

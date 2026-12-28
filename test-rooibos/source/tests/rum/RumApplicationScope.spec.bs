@@ -1,0 +1,91 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("rumApplicationScope")
+    class RumApplicationScopeTests extends DatadogBaseTestSuite
+
+        private testedScope = invalid
+
+        private fakeDeviceModel = ""
+        private fakeDeviceName = ""
+        private fakeOsVersion = ""
+        private fakeOsVersionMajor = ""
+        private fakeApplicationId = ""
+        private fakeService = ""
+        private fakeVersion = ""
+
+        protected override sub beforeEach()
+            m.fakeDeviceModel = IG_GetString(16)
+            m.fakeDeviceName = IG_GetString(16)
+            m.fakeOsVersion = IG_GetString(16)
+            m.fakeOsVersionMajor = IG_GetString(16)
+            m.fakeApplicationId = IG_GetString(32)
+            m.fakeService = IG_GetString(32)
+            m.fakeVersion = IG_GetString(32)
+
+            m.testedScope = CreateObject("roSGNode", "datadogroku_RumApplicationScope")
+            m.testedScope.applicationId = m.fakeApplicationId
+            m.testedScope.service = m.fakeService
+            m.testedScope.version = m.fakeVersion
+            m.testedScope.deviceName = m.fakeDeviceName
+            m.testedScope.deviceModel = m.fakeDeviceModel
+            m.testedScope.osVersion = m.fakeOsVersion
+            m.testedScope.osVersionMajor = m.fakeOsVersionMajor
+        end sub
+
+        protected override sub afterEach()
+            m.testedScope = invalid
+            if (m.global <> invalid and m.global.hasField("datadogRumContext"))
+                m.global.setField("datadogRumContext", {})
+            end if
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("handleEvent")
+        '----------------------------------------------------------------
+
+        @it("creates a child session scope when handling an event")
+        sub _()
+            fakeEvent = { mock: "event" }
+            fakeWriter = { mock: "writer" }
+
+            m.testedScope@.handleEvent(fakeEvent, fakeWriter)
+
+            sessionScope = m.testedScope.sessionScope
+            m.assertNotInvalid(sessionScope)
+            m.assertSubType(sessionScope, "datadogroku_RumSessionScope")
+        end sub
+
+        @it("delegates the event to the child session scope")
+        sub _()
+            mockScope = CreateObject("roSGNode", "MockRumScope")
+            m.testedScope.sessionScope = mockScope
+            fakeEvent = { mock: "event" }
+            fakeWriter = { mock: "writer" }
+
+            m.testedScope@.handleEvent(fakeEvent, fakeWriter)
+
+            m.assertEqual(mockScope@.assertFunctionCalled("handleEvent", { event: fakeEvent, writer: fakeWriter }), "")
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("getRumContext")
+        '----------------------------------------------------------------
+
+        @it("returns a RUM context with application and device metadata")
+        sub _()
+            context = m.testedScope@.getRumContext()
+
+            m.assertEqual(context.applicationId, m.fakeApplicationId)
+            m.assertEqual(context.service, m.fakeService)
+            m.assertEqual(context.applicationVersion, m.fakeVersion)
+            m.assertEqual(context.deviceName, m.fakeDeviceName)
+            m.assertEqual(context.deviceModel, m.fakeDeviceModel)
+            m.assertEqual(context.osVersion, m.fakeOsVersion)
+            m.assertEqual(context.osVersionMajor, m.fakeOsVersionMajor)
+        end sub
+
+    end class
+end namespace
