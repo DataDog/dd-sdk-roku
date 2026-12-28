@@ -1,0 +1,408 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+import "pkg:/source/roku_modules/datadogroku/rum/rumHelper.brs"
+
+'----------------------------------------------------------------
+' Main setup function.
+' @return (object) a configured TestSuite object.
+'----------------------------------------------------------------
+function TestSuite__RumLastSession() as object
+    this = BaseTestSuite()
+    this.Name = "RumLastSession"
+
+    this.addTest("WhenSaveLastSessionId_ThenTakeReturnsItOnce", RumLastSessionTest__WhenSaveLastSessionId_ThenTakeReturnsItOnce, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing", RumLastSessionTest__WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenSaveLastSessionIdTwice_ThenNewestWins", RumLastSessionTest__WhenSaveLastSessionIdTwice_ThenNewestWins, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenDifferentChannelTakesOrClears_ThenOriginalChannelSessionIsPreserved", RumLastSessionTest__WhenDifferentChannelTakesOrClears_ThenOriginalChannelSessionIsPreserved, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenDifferentApplicationTakesOrClears_ThenOriginalApplicationSessionIsPreserved", RumLastSessionTest__WhenDifferentApplicationTakesOrClears_ThenOriginalApplicationSessionIsPreserved, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenApplicationIdOrChannelIdIsBlank_ThenDoesNotWriteOrConsume", RumLastSessionTest__WhenApplicationIdOrChannelIdIsBlank_ThenDoesNotWriteOrConsume, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenIdsExceedMaxLength_ThenDoesNotWriteOrRead", RumLastSessionTest__WhenIdsExceedMaxLength_ThenDoesNotWriteOrRead, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenStoredRecordIdentityMismatches_ThenTakeReturnsEmptyWithoutDeleting", RumLastSessionTest__WhenStoredRecordIdentityMismatches_ThenTakeReturnsEmptyWithoutDeleting, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenStoredRecordChannelIdMismatches_ThenTakeReturnsEmptyWithoutDeleting", RumLastSessionTest__WhenStoredRecordChannelIdMismatches_ThenTakeReturnsEmptyWithoutDeleting, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenLegacyPlainStringStoredUnderKey_ThenReturnsEmptyWithoutDeleting", RumLastSessionTest__WhenLegacyPlainStringStoredUnderKey_ThenReturnsEmptyWithoutDeleting, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenMalformedJsonStoredUnderKey_ThenReturnsEmptyWithoutDeleting", RumLastSessionTest__WhenMalformedJsonStoredUnderKey_ThenReturnsEmptyWithoutDeleting, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession", RumLastSessionTest__WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenStartsEmpty", RumLastSessionTest__WhenFallbackLastViewEvent_ThenStartsEmpty, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenDatedBeforeExit", RumLastSessionTest__WhenFallbackLastViewEvent_ThenDatedBeforeExit, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip", RumLastSessionTest__WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+    this.addTest("WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid", RumLastSessionTest__WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid, RumLastSessionTest__SetUp, RumLastSessionTest__TearDown)
+
+    return this
+end function
+
+sub RumLastSessionTest__SetUp()
+    m.testSuite.fakeSessionId = IG_GetString(36)
+    m.testSuite.fakeApplicationId = IG_GetString(32)
+    m.testSuite.fakeOtherApplicationId = IG_GetString(32)
+    m.testSuite.fakeChannelIdA = "chanA_" + IG_GetString(8)
+    m.testSuite.fakeChannelIdB = "chanB_" + IG_GetString(8)
+    m.testSuite.fakeExitTimestamp = "2026-10-20T18:30:05Z"
+    m.testSuite.fakeExitMs& = 1792521005000&
+    m.testSuite.fakeFields = {
+        applicationId: m.testSuite.fakeApplicationId,
+        service: IG_GetString(16),
+        version: IG_GetString(8),
+        deviceName: IG_GetString(16),
+        deviceModel: IG_GetString(5),
+        osVersion: IG_GetString(6),
+        osVersionMajor: IG_GetString(2),
+        usr: { id: IG_GetString(16) }
+    }
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeOtherApplicationId)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId, m.testSuite.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId, m.testSuite.fakeChannelIdB)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeOtherApplicationId, m.testSuite.fakeChannelIdA)
+end sub
+
+sub RumLastSessionTest__TearDown()
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeOtherApplicationId)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId, m.testSuite.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId, m.testSuite.fakeChannelIdB)
+    datadogroku_saveLastSessionId("", m.testSuite.fakeOtherApplicationId, m.testSuite.fakeChannelIdA)
+
+    ' Directly remove the synthetic-record test key in case a test failed before reaching its own cleanup
+    syntheticKey = datadogroku_lastSessionRegistryKey(m.testSuite.fakeApplicationId, m.testSuite.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    if (section <> invalid and syntheticKey <> "" and section.Exists(syntheticKey))
+        section.Delete(syntheticKey)
+        section.Flush()
+    end if
+end sub
+
+'----------------------------------------------------------------
+' Checks that a saved session id is returned once, then cleared
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveLastSessionId_ThenTakeReturnsItOnce() as string
+    ' Given
+    sessionId = m.fakeSessionId
+
+    ' When
+    datadogroku_saveLastSessionId(sessionId, m.fakeApplicationId)
+    first = datadogroku_takeLastSessionId(m.fakeApplicationId)
+    second = datadogroku_takeLastSessionId(m.fakeApplicationId)
+
+    ' Then
+    Assert.that(first).isEqualTo(sessionId, "the saved id is returned")
+    Assert.that(second).isEqualTo("", "the id is removed once read")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that saving an empty id clears the previous one
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveEmptyLastSessionId_ThenTakeReturnsNothing() as string
+    ' Given
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId)
+
+    ' When
+    datadogroku_saveLastSessionId("", m.fakeApplicationId)
+
+    ' Then
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId)).isEqualTo("", "an untracked session clears the id")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that saving twice keeps one namespaced key with the newest id and stored identity
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenSaveLastSessionIdTwice_ThenNewestWins() as string
+    ' Given
+    newestSessionId = IG_GetString(36)
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId)
+
+    ' When
+    datadogroku_saveLastSessionId(newestSessionId, m.fakeApplicationId)
+
+    ' Then
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    storedRecord = ParseJson(section.Read(key))
+    Assert.that(storedRecord.sessionId).isEqualTo(newestSessionId, "the newest id wins under the namespaced key")
+    Assert.that(storedRecord.applicationId).isEqualTo(m.fakeApplicationId, "the record stores applicationId")
+    Assert.that(storedRecord.channelId).isEqualTo(datadogroku_resolveLastSessionChannelId(), "the record stores channelId")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId)).isEqualTo(newestSessionId, "and is what the next launch takes")
+    Assert.that(section.Exists(key)).isFalse("the key is gone once taken")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that channels sharing a developer key cannot consume or delete each other's saved session
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenDifferentChannelTakesOrClears_ThenOriginalChannelSessionIsPreserved() as string
+    ' Given
+    otherSessionId = IG_GetString(36)
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId, m.fakeChannelIdA)
+
+    ' When
+    takenByOtherChannel = datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdB)
+    datadogroku_saveLastSessionId("", m.fakeApplicationId, m.fakeChannelIdB)
+    datadogroku_saveLastSessionId(otherSessionId, m.fakeApplicationId, m.fakeChannelIdB)
+
+    ' Then
+    Assert.that(takenByOtherChannel).isEqualTo("", "channel B cannot consume channel A's session")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)).isEqualTo(m.fakeSessionId, "channel A's session remains intact")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdB)).isEqualTo(otherSessionId, "channel B keeps its own isolated session")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that different RUM applications on the same channel cannot consume or delete each other's saved session
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenDifferentApplicationTakesOrClears_ThenOriginalApplicationSessionIsPreserved() as string
+    ' Given
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId, m.fakeChannelIdA)
+
+    ' When
+    takenByOtherApp = datadogroku_takeLastSessionId(m.fakeOtherApplicationId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.fakeOtherApplicationId, m.fakeChannelIdA)
+
+    ' Then
+    Assert.that(takenByOtherApp).isEqualTo("", "app B cannot consume app A's session")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)).isEqualTo(m.fakeSessionId, "app A's session remains intact")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that blank applicationId or channelId neither writes nor consumes another app's record
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenApplicationIdOrChannelIdIsBlank_ThenDoesNotWriteOrConsume() as string
+    ' Given
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId, m.fakeChannelIdA)
+
+    ' When
+    datadogroku_saveLastSessionId(IG_GetString(36), "", m.fakeChannelIdA)
+    datadogroku_saveLastSessionId(IG_GetString(36), "   ", m.fakeChannelIdA)
+    datadogroku_saveLastSessionId(IG_GetString(36), m.fakeApplicationId, "")
+    datadogroku_saveLastSessionId(IG_GetString(36), m.fakeApplicationId, "   ")
+
+    ' Then
+    Assert.that(datadogroku_lastSessionRegistryKey("", m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(datadogroku_lastSessionRegistryKey(m.fakeApplicationId, "")).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId("", m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId("   ", m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, "")).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, "   ")).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)).isEqualTo(m.fakeSessionId, "existing record is untouched")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that oversized applicationId, channelId, or sessionId are rejected without writing to the registry
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenIdsExceedMaxLength_ThenDoesNotWriteOrRead() as string
+    ' Given
+    oversizedId = String(129, "a")
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId, m.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+
+    ' When
+    datadogroku_saveLastSessionId(m.fakeSessionId, oversizedId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId(m.fakeSessionId, m.fakeApplicationId, oversizedId)
+    datadogroku_saveLastSessionId(oversizedId, m.fakeApplicationId, m.fakeChannelIdA)
+
+    ' Then
+    Assert.that(datadogroku_lastSessionRegistryKey(oversizedId, m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(datadogroku_lastSessionRegistryKey(m.fakeApplicationId, oversizedId)).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId(oversizedId, m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(datadogroku_takeLastSessionId(m.fakeApplicationId, oversizedId)).isEqualTo("")
+    Assert.that(datadogroku_readLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)).isEqualTo("")
+    Assert.that(section.Exists(key)).isFalse("oversized sessionId must not write a registry entry")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that a record whose stored identity does not match is neither returned nor deleted
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenStoredRecordIdentityMismatches_ThenTakeReturnsEmptyWithoutDeleting() as string
+    ' Given
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId, m.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    section.Write(key, FormatJson({
+        sessionId: m.fakeSessionId,
+        applicationId: m.fakeOtherApplicationId,
+        channelId: m.fakeChannelIdA
+    }))
+    section.Flush()
+
+    ' When
+    taken = datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.fakeApplicationId, m.fakeChannelIdA)
+    existsAfter = section.Exists(key)
+
+    ' Cleanup the synthetic mismatched key directly
+    section.Delete(key)
+    section.Flush()
+
+    ' Then
+    Assert.that(taken).isEqualTo("", "mismatched applicationId is rejected")
+    Assert.that(existsAfter).isTrue("mismatched record is not deleted")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that a record whose stored channelId does not match is neither returned nor deleted
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenStoredRecordChannelIdMismatches_ThenTakeReturnsEmptyWithoutDeleting() as string
+    ' Given
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId, m.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    section.Write(key, FormatJson({
+        sessionId: m.fakeSessionId,
+        applicationId: m.fakeApplicationId,
+        channelId: m.fakeChannelIdB
+    }))
+    section.Flush()
+
+    ' When
+    readVal = datadogroku_readLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    taken = datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.fakeApplicationId, m.fakeChannelIdA)
+    existsAfter = section.Exists(key)
+
+    ' Cleanup the synthetic mismatched key directly
+    section.Delete(key)
+    section.Flush()
+
+    ' Then
+    Assert.that(readVal).isEqualTo("", "mismatched channelId is rejected on read")
+    Assert.that(taken).isEqualTo("", "mismatched channelId is rejected on take")
+    Assert.that(existsAfter).isTrue("mismatched channelId record is not deleted")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that a legacy plain-string value under the namespaced key is neither returned nor deleted
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenLegacyPlainStringStoredUnderKey_ThenReturnsEmptyWithoutDeleting() as string
+    ' Given
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId, m.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    section.Write(key, m.fakeSessionId)
+    section.Flush()
+
+    ' When
+    readVal = datadogroku_readLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    taken = datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.fakeApplicationId, m.fakeChannelIdA)
+    existsAfter = section.Exists(key)
+    valueAfter = section.Read(key)
+
+    ' Cleanup directly
+    section.Delete(key)
+    section.Flush()
+
+    ' Then
+    Assert.that(readVal).isEqualTo("", "plain string is rejected on read")
+    Assert.that(taken).isEqualTo("", "plain string is rejected on take")
+    Assert.that(existsAfter).isTrue("plain string record is not deleted")
+    Assert.that(valueAfter).isEqualTo(m.fakeSessionId, "plain string record value is preserved")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks that malformed JSON under the namespaced key is neither returned nor deleted
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenMalformedJsonStoredUnderKey_ThenReturnsEmptyWithoutDeleting() as string
+    ' Given
+    key = datadogroku_lastSessionRegistryKey(m.fakeApplicationId, m.fakeChannelIdA)
+    section = CreateObject("roRegistrySection", "datadogroku")
+    section.Write(key, "{invalid-json")
+    section.Flush()
+
+    ' When
+    readVal = datadogroku_readLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    taken = datadogroku_takeLastSessionId(m.fakeApplicationId, m.fakeChannelIdA)
+    datadogroku_saveLastSessionId("", m.fakeApplicationId, m.fakeChannelIdA)
+    existsAfter = section.Exists(key)
+
+    ' Cleanup directly
+    section.Delete(key)
+    section.Flush()
+
+    ' Then
+    Assert.that(readVal).isEqualTo("", "malformed JSON is rejected on read")
+    Assert.that(taken).isEqualTo("", "malformed JSON is rejected on take")
+    Assert.that(existsAfter).isTrue("malformed JSON record is not deleted")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in is a new ApplicationLaunch view in the saved session
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenBuildsApplicationLaunchViewInSession() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then
+    Assert.that(event.type).isEqualTo("view")
+    Assert.that(event.session.id).isEqualTo(m.fakeSessionId, "attached to the session that died")
+    Assert.that(Len(event.view.id)).isEqualTo(36, "a new view id")
+    Assert.that(event.view.name).isEqualTo("ApplicationLaunch")
+    Assert.that(event.view.url).isEqualTo("ApplicationLaunch")
+    Assert.that(event.application.id).isEqualTo(m.fakeFields.applicationId)
+    Assert.that(event.service).isEqualTo(m.fakeFields.service)
+    Assert.that(event.version).isEqualTo(m.fakeFields.version)
+    Assert.that(event.device.model).isEqualTo(m.fakeFields.deviceModel)
+    Assert.that(event.os.version).isEqualTo(m.fakeFields.osVersion)
+    Assert.that(event.usr.id).isEqualTo(m.fakeFields.usr.id)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in starts empty so the crash reporter's update counts only the crash
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenStartsEmpty() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then
+    Assert.that(event._dd.document_version).isEqualTo(1, "the reporter sends the update as version 2")
+    Assert.that(event.view.time_spent).isEqualTo(0, "no time spent")
+    Assert.that(event.view.is_active).isFalse("closed")
+    Assert.that(event.view.crash.count).isEqualTo(0, "the reporter adds the crash")
+    Assert.that(event.view.error.count).isEqualTo(0, "the reporter adds the error")
+    Assert.that(event.view.action.count).isEqualTo(0)
+    Assert.that(event.view.resource.count).isEqualTo(0)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in is dated so the crash lands on the exit time
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenDatedBeforeExit() as string
+    ' When
+    event = datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)
+
+    ' Then (the reporter dates the crash at view date + time_spent + 100 ms)
+    Assert.that(event.date).isEqualTo(m.fakeExitMs& - 100, "100 ms before the exit timestamp")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks the stand-in survives the JSON round trip passed to RumCrashReporterTask
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEvent_ThenSurvivesJsonRoundTrip() as string
+    ' When
+    event = ParseJson(FormatJson(datadogroku_fallbackLastViewEvent(m.fakeSessionId, m.fakeExitTimestamp, m.fakeFields)))
+
+    ' Then (the reporter requires _dd, view and date)
+    Assert.that(event._dd).isNotInvalid()
+    Assert.that(event.view).isNotInvalid()
+    Assert.that(event.date).isEqualTo(m.fakeExitMs& - 100, "the date keeps its precision")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Checks nothing is built without a session id or a valid exit time
+'----------------------------------------------------------------
+function RumLastSessionTest__WhenFallbackLastViewEventInputsInvalid_ThenReturnsInvalid() as string
+    Assert.that(datadogroku_fallbackLastViewEvent("", m.fakeExitTimestamp, m.fakeFields)).isInvalid("no session id")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "", m.fakeFields)).isInvalid("no exit time")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "not a date", m.fakeFields)).isInvalid("exit time that is not a date")
+    Assert.that(datadogroku_fallbackLastViewEvent(m.fakeSessionId, "1970-01-01T00:00:00Z", m.fakeFields)).isInvalid("epoch zero exit time")
+    return ""
+end function

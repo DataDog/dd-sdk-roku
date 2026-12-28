@@ -27,6 +27,7 @@ import "pkg:/source/tests/rum/Test__RumViewScope.bs"
 import "pkg:/source/tests/rum/Test__RumViewScope.bs"
 import "pkg:/source/tests/rum/Test__RumTelemetryScope.bs"
 import "pkg:/source/tests/rum/Test__RumCrashReporterTask.bs"
+import "pkg:/source/tests/rum/Test__RumLastSession.bs"
 
 import "pkg:/source/roku_modules/datadogroku/datadogSdk.brs"
 import "pkg:/source/roku_modules/datadogroku/fileUtils.brs"
@@ -68,6 +69,7 @@ sub runTests()
         TestSuite__RumViewScope,
         TestSuite__RumTelemetryScope,
         TestSuite__RumCrashReporterTask,
+        TestSuite__RumLastSession,
         ' Logs
         TestSuite__LogsAgent
     ])

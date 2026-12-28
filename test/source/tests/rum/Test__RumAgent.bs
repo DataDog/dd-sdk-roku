@@ -59,57 +59,79 @@ function TestSuite__RumAgent() as object
     this.addTest("WhenStartOperationWithNonStringKey_ThenDoNotDispatch", RumAgentTest__WhenStartOperationWithNonStringKey_ThenDoNotDispatch, RumAgentTest__SetUp, RumAgentTest__TearDown)
     this.addTest("WhenFailOperationWithInvalidReason_ThenDoNotDispatch", RumAgentTest__WhenFailOperationWithInvalidReason_ThenDoNotDispatch, RumAgentTest__SetUp, RumAgentTest__TearDown)
 
+    ' Last session persistence tests
+    this.addTest("WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId", RumAgentTest__WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId", RumAgentTest__WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent", RumAgentTest__WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask", RumAgentTest__WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask, RumAgentTest__SetUpWithRealRumScopeOs13, RumAgentTest__TearDown)
+    this.addTest("WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp", RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp, RumAgentTest__SetUpWithOs13, RumAgentTest__TearDown)
+    this.addTest("WhenOsVersionBelow13_ThenSkipsLastSessionPersistence", RumAgentTest__WhenOsVersionBelow13_ThenSkipsLastSessionPersistence, RumAgentTest__SetUpOs12, RumAgentTest__TearDown)
+
     return this
 end function
 
-sub RumAgentTest__SetUp()
+sub RumAgentTest__InitMockAgent(testSuite as object, osVersionMajor as string)
     ' Mocks
-    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
-    m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
-    m.testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
-    m.testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
+    testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+    testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+    testSuite.mockRumScope = CreateObject("roSGNode", "MockRumScope")
+    testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
 
     ' Fake data
-    m.testSuite.fakeDeviceModel = IG_GetString(16)
-    m.testSuite.fakeDeviceName = IG_GetString(16)
-    m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = IG_GetString(16)
-    m.testSuite.fakeEnv = IG_GetString(10)
-    m.testSuite.fakeSite = IG_GetString(3)
-    m.testSuite.fakeApplicationId = IG_GetString(32)
-    m.testSuite.fakeService = IG_GetString(32)
-    m.testSuite.fakeVersion = IG_GetString(32)
-    m.testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+    testSuite.fakeDeviceModel = IG_GetString(16)
+    testSuite.fakeDeviceName = IG_GetString(16)
+    testSuite.fakeOsVersion = IG_GetString(16)
+    testSuite.fakeOsVersionMajor = osVersionMajor
+    testSuite.fakeEnv = IG_GetString(10)
+    testSuite.fakeSite = IG_GetString(3)
+    testSuite.fakeApplicationId = IG_GetString(32)
+    testSuite.fakeService = IG_GetString(32)
+    testSuite.fakeVersion = IG_GetString(32)
+    testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+
+    ' The agent's setup takes the saved session id for its applicationId; start without one
+    datadogroku_saveLastSessionId("", testSuite.fakeApplicationId)
 
     ' Tested Task
-    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
-    m.testSuite.testedNode.uploader = m.testSuite.mockUploader
-    m.testSuite.testedNode.writer = m.testSuite.mockWriter
-    m.testSuite.testedNode.rumScope = m.testSuite.mockRumScope
-    m.testSuite.testedNode.telemetryScope = m.testSuite.mockTelemetryScope
-    m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
-    m.testSuite.testedNode.site = m.testSuite.fakeSite
-    m.testSuite.testedNode.env = m.testSuite.fakeEnv
-    m.testSuite.testedNode.applicationId = m.testSuite.fakeApplicationId
-    m.testSuite.testedNode.service = m.testSuite.fakeService
-    m.testSuite.testedNode.version = m.testSuite.fakeVersion
-    m.testSuite.testedNode.deviceName = m.testSuite.fakeDeviceName
-    m.testSuite.testedNode.deviceModel = m.testSuite.fakeDeviceModel
-    m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
-    m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
-    m.testSuite.testedNode.control = "RUN"
+    testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
+    testSuite.testedNode.uploader = testSuite.mockUploader
+    testSuite.testedNode.writer = testSuite.mockWriter
+    testSuite.testedNode.rumScope = testSuite.mockRumScope
+    testSuite.testedNode.telemetryScope = testSuite.mockTelemetryScope
+    testSuite.testedNode.keepAliveDelayMs = testSuite.fakeKeepAliveDelayMs
+    testSuite.testedNode.site = testSuite.fakeSite
+    testSuite.testedNode.env = testSuite.fakeEnv
+    testSuite.testedNode.applicationId = testSuite.fakeApplicationId
+    testSuite.testedNode.service = testSuite.fakeService
+    testSuite.testedNode.version = testSuite.fakeVersion
+    testSuite.testedNode.deviceName = testSuite.fakeDeviceName
+    testSuite.testedNode.deviceModel = testSuite.fakeDeviceModel
+    testSuite.testedNode.osVersion = testSuite.fakeOsVersion
+    testSuite.testedNode.osVersionMajor = testSuite.fakeOsVersionMajor
+    testSuite.testedNode.control = "RUN"
     ' Allow the RumAgent task to process DI messages (uploader, writer, rumScope, etc.)
     ' so m.rumScope is set before tests call addAction/startView/etc.
     sleep(100)
 end sub
 
-sub RumAgentTest__SetUpNoMock()
+sub RumAgentTest__SetUp()
+    RumAgentTest__InitMockAgent(m.testSuite, CreateObject("roDeviceInfo").GetOSVersion().major)
+end sub
 
+sub RumAgentTest__SetUpWithOs13()
+    RumAgentTest__InitMockAgent(m.testSuite, "13")
+end sub
+
+sub RumAgentTest__SetUpOs12()
+    RumAgentTest__InitMockAgent(m.testSuite, "12")
+end sub
+
+sub RumAgentTest__SetUpNoMock()
     ' Fake data
     m.testSuite.fakeDeviceModel = IG_GetString(16)
     m.testSuite.fakeDeviceName = IG_GetString(16)
     m.testSuite.fakeOsVersion = IG_GetString(16)
-    m.testSuite.fakeOsVersionMajor = IG_GetString(16)
+    m.testSuite.fakeOsVersionMajor = CreateObject("roDeviceInfo").GetOSVersion().major
     m.testSuite.fakeSite = IG_GetOneOf(["us1", "us3", "us5", "eu1"])
     m.testSuite.fakeApplicationId = IG_GetString(32)
     m.testSuite.fakeService = IG_GetString(32)
@@ -117,6 +139,9 @@ sub RumAgentTest__SetUpNoMock()
     m.testSuite.fakeEnv = IG_GetString(10)
     m.testSuite.fakeVersion = IG_GetString(32)
 
+    ' The agent's setup takes the saved session id for its applicationId; start without one
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+
     ' Tested Task
     m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
     m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
@@ -135,12 +160,59 @@ sub RumAgentTest__SetUpNoMock()
     sleep(100)
 end sub
 
+sub RumAgentTest__SetUpWithRealRumScopeOs13()
+    ' Mocks (leave rumScope unset so RumAgent creates the real RumApplicationScope)
+    m.testSuite.mockUploader = CreateObject("roSGNode", "MockUploaderTask")
+    m.testSuite.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+    m.testSuite.mockTelemetryScope = CreateObject("roSGNode", "MockRumScope")
+
+    ' Fake data
+    m.testSuite.fakeDeviceModel = IG_GetString(16)
+    m.testSuite.fakeDeviceName = IG_GetString(16)
+    m.testSuite.fakeOsVersion = IG_GetString(16)
+    m.testSuite.fakeOsVersionMajor = "13"
+    m.testSuite.fakeEnv = IG_GetString(10)
+    m.testSuite.fakeSite = IG_GetString(3)
+    m.testSuite.fakeApplicationId = IG_GetString(32)
+    m.testSuite.fakeService = IG_GetString(32)
+    m.testSuite.fakeVersion = IG_GetString(32)
+    m.testSuite.fakeKeepAliveDelayMs = 10 + IG_GetInteger(30)
+
+    ' The agent's setup takes the saved session id for its applicationId; start without one
+    datadogroku_saveLastSessionId("", m.testSuite.fakeApplicationId)
+
+    ' Tested Task
+    m.testSuite.testedNode = CreateObject("roSGNode", "datadogroku_RumAgent")
+    m.testSuite.testedNode.uploader = m.testSuite.mockUploader
+    m.testSuite.testedNode.writer = m.testSuite.mockWriter
+    m.testSuite.testedNode.telemetryScope = m.testSuite.mockTelemetryScope
+    m.testSuite.testedNode.sessionSampleRate = 100
+    m.testSuite.testedNode.keepAliveDelayMs = m.testSuite.fakeKeepAliveDelayMs
+    m.testSuite.testedNode.site = m.testSuite.fakeSite
+    m.testSuite.testedNode.env = m.testSuite.fakeEnv
+    m.testSuite.testedNode.applicationId = m.testSuite.fakeApplicationId
+    m.testSuite.testedNode.service = m.testSuite.fakeService
+    m.testSuite.testedNode.version = m.testSuite.fakeVersion
+    m.testSuite.testedNode.deviceName = m.testSuite.fakeDeviceName
+    m.testSuite.testedNode.deviceModel = m.testSuite.fakeDeviceModel
+    m.testSuite.testedNode.osVersion = m.testSuite.fakeOsVersion
+    m.testSuite.testedNode.osVersionMajor = m.testSuite.fakeOsVersionMajor
+    m.testSuite.testedNode.control = "RUN"
+    sleep(100)
+end sub
+
 sub RumAgentTest__TearDown()
     m.testSuite.testedNode.control = "STOP"
-    if(m.testSuite.testedNode.writer <> invalid) 
+    deadlineMs& = datadogroku_getTimestamp() + 1000
+    while (LCase(m.testSuite.testedNode.state) = "run" and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+    end while
+    taskState = LCase(m.testSuite.testedNode.state)
+    fakeApplicationId = m.testSuite.fakeApplicationId ?? ""
+    if (m.testSuite.testedNode.writer <> invalid)
         m.testSuite.testedNode.writer.control = "STOP"
     end if
-    if(m.testSuite.testedNode.uploader <> invalid)
+    if (m.testSuite.testedNode.uploader <> invalid)
         m.testSuite.testedNode.uploader.control = "STOP"
     end if
     m.testSuite.testedNode.Delete("uploader")
@@ -148,7 +220,10 @@ sub RumAgentTest__TearDown()
     m.testSuite.Delete("mockUploader")
     m.testSuite.Delete("mockWriter")
     m.testSuite.Delete("mockRumScope")
+    m.testSuite.Delete("mockTelemetryScope")
     m.testSuite.Delete("testedNode")
+    Assert.that(taskState).isNotEqualTo("run", "RumAgent task did not stop before teardown timeout")
+    datadogroku_saveLastSessionId("", fakeApplicationId)
 end sub
 
 '----------------------------------------------------------------
@@ -1107,4 +1182,200 @@ function RumAgentTest__WhenReportUserActivityTwiceAfterDelay_ThenBothDelegated()
     ' Then
     expectedArgs = { event: { eventType: "userActivity" }, writer: m.mockWriter }
     return m.mockRumScope@.assertFunctionCalled("handleEvent", expectedArgs, 2)
+end function
+
+'----------------------------------------------------------------
+' Non-destructively reads the saved last-session value from the registry
+' @param applicationId (string) the RUM application id namespace
+' @param channelId (dynamic) optional explicit channel id
+' @return (string) the currently persisted session id, or "" if absent
+'----------------------------------------------------------------
+function RumAgentTest__ReadSavedLastSessionId(applicationId as string, channelId = invalid as dynamic) as string
+    return datadogroku_readLastSessionId(applicationId, channelId)
+end function
+
+'----------------------------------------------------------------
+' Polls the registry non-destructively until the namespaced last-session value matches expected or times out
+' @param expected (string) the expected session id value
+' @param applicationId (string) the RUM application id namespace
+' @param timeoutMs (integer) maximum time to wait in milliseconds
+' @param channelId (dynamic) optional explicit channel id
+' @return (string) the last observed registry value
+'----------------------------------------------------------------
+function RumAgentTest__WaitForSavedLastSessionId(expected as string, applicationId as string, timeoutMs = 1000 as integer, channelId = invalid as dynamic) as string
+    deadlineMs& = datadogroku_getTimestamp() + timeoutMs
+    actual = RumAgentTest__ReadSavedLastSessionId(applicationId, channelId)
+    while (actual <> expected and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        actual = RumAgentTest__ReadSavedLastSessionId(applicationId, channelId)
+    end while
+    return actual
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent whose rumScope returns a tracked session id from handleEvent
+'  When: a RUM event is dispatched
+'  Then: RumAgent persists that session id in the registry on its Task thread
+'----------------------------------------------------------------
+function RumAgentTest__WhenRumScopeReturnsTrackedSessionId_ThenSavesLastSessionId() as string
+    ' Given
+    fakeSessionId = IG_GetString(36)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addAction" } }, fakeSessionId)
+
+    ' When
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+
+    ' Then
+    Assert.that(RumAgentTest__WaitForSavedLastSessionId(fakeSessionId, m.fakeApplicationId)).isEqualTo(fakeSessionId)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent whose rumScope previously persisted a session id and then returns "" from handleEvent
+'  When: a RUM event is dispatched
+'  Then: RumAgent clears the saved session id from the registry
+'----------------------------------------------------------------
+function RumAgentTest__WhenRumScopeReturnsEmptySessionId_ThenClearsSavedSessionId() as string
+    ' Given - seed via RumAgent so startup sendCrash() has already completed
+    seedSessionId = IG_GetString(36)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addAction" } }, seedSessionId)
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+    Assert.that(RumAgentTest__WaitForSavedLastSessionId(seedSessionId, m.fakeApplicationId)).isEqualTo(seedSessionId)
+
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addError" } }, "")
+
+    ' When
+    m.testedNode@.addError({ type: "Error", message: "expired" })
+
+    ' Then
+    Assert.that(RumAgentTest__WaitForSavedLastSessionId("", m.fakeApplicationId)).isEqualTo("")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent whose rumScope returns a tracked session id on startView
+'  When: follow-up events (keepAlive and a queued addError) run immediately after
+'  Then: RumAgent persists the session id before handling any subsequent RUM event
+'----------------------------------------------------------------
+function RumAgentTest__WhenSessionChangesBeforeQueuedEvent_ThenPersistsBeforeNextEvent() as string
+    ' Given
+    fakeSessionId = IG_GetString(36)
+    fakeViewName = IG_GetString(16)
+    fakeViewUrl = IG_GetString(16)
+    m.mockRumScope.applicationId = m.fakeApplicationId
+    m.mockRumScope.captureLastSessionRegistry = true
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "startView" } }, fakeSessionId)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "keepAlive" } }, invalid)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addError" } }, invalid)
+
+    ' When
+    m.testedNode@.startView(fakeViewName, fakeViewUrl)
+    m.testedNode@.addError({ type: "Error", message: "queued after session change" })
+
+    deadlineMs& = datadogroku_getTimestamp() + 1000
+    snapshots = m.mockRumScope@.getFieldUpdates("registryLastSessionOnHandleEvent")
+    while (snapshots.count() < 3 and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        snapshots = m.mockRumScope@.getFieldUpdates("registryLastSessionOnHandleEvent")
+    end while
+
+    ' Then
+    Assert.that(snapshots).hasSize(3)
+    Assert.that(snapshots[0]).isEqualTo("", "registry is empty while handling startView")
+    Assert.that(snapshots[1]).isEqualTo(fakeSessionId, "registry is persisted before keepAlive runs")
+    Assert.that(snapshots[2]).isEqualTo(fakeSessionId, "registry is persisted before queued addError runs")
+    Assert.that(RumAgentTest__ReadSavedLastSessionId(m.fakeApplicationId)).isEqualTo(fakeSessionId)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent with a real RumApplicationScope and 100% session sample rate
+'  When: an interactive event starts a tracked session
+'  Then: RumAgent persists the new session id in the registry on its Task thread
+'----------------------------------------------------------------
+function RumAgentTest__WhenStartTrackedSession_ThenSavesLastSessionIdOnAgentTask() as string
+    ' When
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+
+    deadlineMs& = datadogroku_getTimestamp() + 1000
+    sessionScope = m.testedNode.rumScope.sessionScope
+    while (sessionScope = invalid and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        sessionScope = m.testedNode.rumScope.sessionScope
+    end while
+    Assert.that(sessionScope).isNotInvalid()
+
+    context = sessionScope@.getRumContext()
+    while (context.sessionId = invalid and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        context = sessionScope@.getRumContext()
+    end while
+
+    ' Then
+    Assert.that(context.sessionState).isEqualTo("tracked")
+    Assert.that(RumAgentTest__WaitForSavedLastSessionId(context.sessionId, m.fakeApplicationId)).isEqualTo(context.sessionId)
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: saved sessions exist for another Roku channel and another RUM applicationId
+'  When: RumAgent persists and then clears its own session id
+'  Then: only RumAgent's own channel+applicationId entry changes and the other entries stay intact
+'----------------------------------------------------------------
+function RumAgentTest__WhenRumAgentPersistsOrClearsSession_ThenDoesNotAffectOtherChannelOrApp() as string
+    ' Given
+    otherChannelId = "otherChan_" + IG_GetString(8)
+    otherChannelSessionId = IG_GetString(36)
+    otherApplicationId = IG_GetString(32)
+    otherAppSessionId = IG_GetString(36)
+    ownSessionId = IG_GetString(36)
+
+    datadogroku_saveLastSessionId(otherChannelSessionId, m.fakeApplicationId, otherChannelId)
+    datadogroku_saveLastSessionId(otherAppSessionId, otherApplicationId)
+
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addAction" } }, ownSessionId)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addError" } }, "")
+
+    ' When - persist own session, then clear it
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+    savedOwnSession = RumAgentTest__WaitForSavedLastSessionId(ownSessionId, m.fakeApplicationId)
+    m.testedNode@.addError({ type: "Error", message: "expired" })
+    clearedOwnSession = RumAgentTest__WaitForSavedLastSessionId("", m.fakeApplicationId)
+
+    ' Take the other namespaces so they are both asserted and cleaned up even if assertions follow
+    preservedOtherChannel = datadogroku_takeLastSessionId(m.fakeApplicationId, otherChannelId)
+    preservedOtherApp = datadogroku_takeLastSessionId(otherApplicationId)
+
+    ' Then
+    Assert.that(savedOwnSession).isEqualTo(ownSessionId)
+    Assert.that(clearedOwnSession).isEqualTo("")
+    Assert.that(preservedOtherChannel).isEqualTo(otherChannelSessionId, "another channel's saved session must stay intact")
+    Assert.that(preservedOtherApp).isEqualTo(otherAppSessionId, "another application's saved session must stay intact")
+    return ""
+end function
+
+'----------------------------------------------------------------
+' Given: a RumAgent running on Roku OS 12 (below OS 13 GetLastExitInfo support)
+'  When: rumScope returns a tracked session id from handleEvent
+'  Then: RumAgent skips writing to the session registry
+'----------------------------------------------------------------
+function RumAgentTest__WhenOsVersionBelow13_ThenSkipsLastSessionPersistence() as string
+    ' Given
+    fakeSessionId = IG_GetString(36)
+    m.mockRumScope@.stubCall("handleEvent", { event: { eventType: "addAction" } }, fakeSessionId)
+
+    ' When
+    m.testedNode@.addAction({ target: "button", type: "tap" })
+    deadlineMs& = datadogroku_getTimestamp() + 1000
+    calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "addAction" } })
+    while (calls.count() = 0 and datadogroku_getTimestamp() < deadlineMs&)
+        sleep(10)
+        calls = m.mockRumScope@.captureFunctionCalls("handleEvent", { event: { eventType: "addAction" } })
+    end while
+    sleep(30)
+
+    ' Then
+    Assert.that(calls).hasSize(1)
+    Assert.that(RumAgentTest__ReadSavedLastSessionId(m.fakeApplicationId)).isEqualTo("", "Roku OS < 13 must skip session registry writes")
+    return ""
 end function

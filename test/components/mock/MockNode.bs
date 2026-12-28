@@ -81,6 +81,15 @@ function assertNoInteractions(_ph as dynamic) as string
 end function
 
 ' ----------------------------------------------------------------
+' Returns true if at least one stub is registered for the given function name
+' @param functionName (string) the name of the function to check
+' @return (boolean) true if a stub exists for functionName, false otherwise
+' ----------------------------------------------------------------
+function hasStub(functionName as string) as boolean
+    return m.mock.hasStub(functionName)
+end function
+
+' ----------------------------------------------------------------
 ' Returns a previously stubbed value if the parameters match
 ' @param functionName (string) the name of the function called
 ' @param params (object) the parameters for the call

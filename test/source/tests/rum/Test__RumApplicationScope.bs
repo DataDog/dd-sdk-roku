@@ -98,10 +98,13 @@ function RumApplicationScopeTest__WhenHandleEvent_ThenDelegateToSessionScope() a
     m.testedScope.sessionScope = mockScope
     fakeEvent = { mock: "event" }
     fakeWriter = { mock: "writer" }
+    fakeSessionId = IG_GetString(36)
+    mockScope@.stubCall("handleEvent", { event: fakeEvent, writer: fakeWriter }, fakeSessionId)
 
     ' When
-    m.testedScope@.handleEvent(fakeEvent, fakeWriter)
+    result = m.testedScope@.handleEvent(fakeEvent, fakeWriter)
 
     ' Then
+    Assert.that(result).isEqualTo(fakeSessionId)
     return mockScope@.assertFunctionCalled("handleEvent", { event: fakeEvent, writer: fakeWriter })
 end function

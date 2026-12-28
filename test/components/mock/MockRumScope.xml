@@ -19,6 +19,7 @@ Copyright 2022-Today Datadog, Inc.
         <field id="applicationId" type="string" />
         <field id="service" type="string" />
         <field id="sessionScope" type="node" />
+        <field id="captureLastSessionRegistry" type="boolean" value="false" />
 
         <!-- Session -->
         <field id="activeView" type="node" />
