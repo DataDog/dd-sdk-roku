@@ -1,0 +1,91 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("FlagsStore")
+    class FlagsStoreTests extends rooibos.BaseTestSuite
+
+        @describe("FlagsStore")
+
+        @afterEach
+        sub deleteSnapshot()
+            FlagsStoreTest__TearDown()
+        end sub
+
+        @it("WhenSerializeAndDeserialize_ThenKeepSnapshot")
+        sub _()
+            ' Given
+            selection = { tags: ["checkout"], keyPatterns: [] }
+            json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(selection), "scope-1")
+
+            ' When
+            snapshot = datadogroku_flagsDeserializeSnapshot(json, "scope-1", selection)
+
+            ' Then
+            m.assertNotInvalid(snapshot)
+            m.assertEqual(snapshot.context.targetingKey, "user-1")
+            m.assertEqual(snapshot.context.attributes["plan"], "pro")
+            m.assertEqual(snapshot.requestDate, 1767225600000&)
+            m.assertTrue(snapshot.observeFullEvaluationData)
+            m.assertEqual(snapshot.flags["my-flag"].variationValue, 42)
+            m.assertEqual(snapshot.flags["my-flag"].serialId, 9)
+            m.assertTrue(snapshot.flags["broken"].parseError)
+        end sub
+
+        @it("WhenDeserializeWithOtherScope_ThenReturnInvalid")
+        sub _()
+            json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(invalid), "scope-1")
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot(json, "scope-2", invalid))
+            m.assertNotInvalid(datadogroku_flagsDeserializeSnapshot(json, invalid, invalid))
+        end sub
+
+        @it("WhenDeserializeWithOtherSelection_ThenReturnInvalid")
+        sub _()
+            json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot({ tags: ["a"], keyPatterns: [] }), "scope-1")
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot(json, "scope-1", { tags: ["b"], keyPatterns: [] }))
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot(json, "scope-1", invalid))
+        end sub
+
+        @it("WhenDeserializeMalformed_ThenReturnInvalid")
+        sub _()
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot("", invalid, invalid))
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot("{""version"":2}", invalid, invalid))
+            m.assertInvalid(datadogroku_flagsDeserializeSnapshot("{""version"":1,""flags"":{}}", invalid, invalid))
+        end sub
+
+        @it("WhenWriteAndRead_ThenReturnSameJson")
+        sub _()
+            json = datadogroku_flagsSerializeSnapshot(FlagsStoreTest__snapshot(invalid), "scope-1")
+            m.assertTrue(datadogroku_flagsStoreWrite("test", json))
+            m.assertEqual(datadogroku_flagsStoreRead("test"), json)
+        end sub
+
+        @it("WhenWriteOverSizeLimit_ThenDeletePreviousSnapshot")
+        sub _()
+            datadogroku_flagsStoreWrite("test", "{}")
+            tooLarge = String(262145, "a")
+            m.assertFalse(datadogroku_flagsStoreWrite("test", tooLarge))
+            m.assertEqual(datadogroku_flagsStoreRead("test"), "")
+        end sub
+    end class
+end namespace
+
+sub FlagsStoreTest__TearDown()
+    DeleteFile(datadogroku_flagsStorePath("test"))
+end sub
+
+function FlagsStoreTest__snapshot(selection as dynamic) as object
+    flags = datadogroku_flagsParseAssignments({
+        "my-flag": { allocationKey: "alloc", variationKey: "on", variationType: "integer", variationValue: 42, reason: "SPLIT", doLog: true, serialId: 9 },
+        "broken": { variationType: "date", variationValue: "x" }
+    })
+    context = datadogroku_flagsNormalizeContext({ targetingKey: "user-1", attributes: { plan: "pro" } })
+    return {
+        flags: flags,
+        context: { targetingKey: context.targetingKey, attributes: context.attributes },
+        requestDate: 1767225600000&,
+        selection: selection,
+        observeFullEvaluationData: true
+    }
+end function

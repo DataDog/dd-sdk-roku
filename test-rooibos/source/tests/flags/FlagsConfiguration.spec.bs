@@ -1,0 +1,171 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("FlagsConfiguration")
+    class FlagsConfigurationTests extends rooibos.BaseTestSuite
+
+        @describe("FlagsConfiguration")
+
+        '----------------------------------------------------------------
+        ' Given: every supported site
+        '  When: getting the precompute assignments URL
+        '  Then: the compute.ff-cdn URL of the site is returned
+        '----------------------------------------------------------------
+        @it("WhenGetAssignmentsUrl_ThenReturnComputeCdnUrlForEachSite")
+        sub _()
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("us1"), "https://compute.ff-cdn.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("us3"), "https://compute.ff-cdn.us3.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("us5"), "https://compute.ff-cdn.us5.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("eu1"), "https://compute.ff-cdn.datadoghq.eu/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("ap1"), "https://compute.ff-cdn.ap1.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("ap2"), "https://compute.ff-cdn.ap2.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("uk1"), "https://compute.ff-cdn.uk1.datadoghq.com/precompute-assignments")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("staging"), "https://compute.ff-cdn.datad0g.com/precompute-assignments")
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: a government or unknown site
+        '  When: getting the precompute assignments URL
+        '  Then: an empty URL is returned
+        '----------------------------------------------------------------
+        @it("WhenGetAssignmentsUrlForUnsupportedSite_ThenReturnEmpty")
+        sub _()
+            m.assertEqual(datadogroku_flagsAssignmentsUrl("us1_fed"), "")
+            m.assertEqual(datadogroku_flagsAssignmentsUrl(flagsTestString(8)), "")
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: a configuration with only a client token
+        '  When: normalizing it
+        '  Then: every option has its default value
+        '----------------------------------------------------------------
+        @it("WhenNormalizeEmptyConfiguration_ThenUseDefaults")
+        sub _()
+            ' Given
+            fakeClientToken = "pub" + flagsTestString(32)
+
+            ' When
+            config = datadogroku_flagsNormalizeConfiguration({ clientToken: fakeClientToken })
+
+            ' Then
+            m.assertEqual(config.clientToken, fakeClientToken)
+            m.assertEqual(config.site, "us1")
+            m.assertEqual(config.initializationTimeoutMs, 5000)
+            m.assertTrue(config.trackExposures)
+            m.assertTrue(config.trackEvaluations)
+            m.assertTrue(config.rumIntegrationEnabled)
+            m.assertEqual(config.evaluationFlushIntervalMs, 10000)
+            m.assertInvalid(config.flagSelection)
+            m.assertInvalid(config.staleAfterMs)
+            m.assertInvalid(config.expireAfterMs)
+            m.assertEqual(config.customFlagsEndpoint, "")
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: flush intervals out of the 1-60 s range
+        '  When: normalizing them
+        '  Then: they are clamped
+        '----------------------------------------------------------------
+        @it("WhenNormalizeFlushInterval_ThenClampToBounds")
+        sub _()
+            m.assertEqual(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 0.1 }).evaluationFlushIntervalMs, 1000)
+            m.assertEqual(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 600 }).evaluationFlushIntervalMs, 60000)
+            m.assertEqual(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: 30 }).evaluationFlushIntervalMs, 30000)
+            m.assertEqual(datadogroku_flagsNormalizeConfiguration({ evaluationFlushInterval: "fast" }).evaluationFlushIntervalMs, 10000)
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: a staleAfter that is not less than expireAfter
+        '  When: normalizing the configuration
+        '  Then: staleAfter is ignored and expireAfter is kept
+        '----------------------------------------------------------------
+        @it("WhenNormalizeStaleAfterNotLessThanExpireAfter_ThenIgnoreStaleAfter")
+        sub _()
+            ' When
+            config = datadogroku_flagsNormalizeConfiguration({ staleAfter: 60, expireAfter: 60 })
+            valid = datadogroku_flagsNormalizeConfiguration({ staleAfter: 30, expireAfter: 60 })
+
+            ' Then
+            m.assertInvalid(config.staleAfterMs)
+            m.assertEqual(config.expireAfterMs, 60000&)
+            m.assertEqual(valid.staleAfterMs, 30000&)
+            m.assertEqual(valid.expireAfterMs, 60000&)
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: custom headers with a DD-Assignment-Token header
+        '  When: normalizing the configuration
+        '  Then: the token header is dropped, other string headers are kept
+        '----------------------------------------------------------------
+        @it("WhenNormalizeCustomHeaders_ThenDropAssignmentTokenHeader")
+        sub _()
+            ' When
+            config = datadogroku_flagsNormalizeConfiguration({ customFlagsHeaders: { "Authorization": "Bearer x", "dd-assignment-TOKEN": "y", "X-Number": 42 } })
+
+            ' Then
+            m.assertArrayCount(config.customFlagsHeaders, 1)
+            m.assertEqual(config.customFlagsHeaders["Authorization"], "Bearer x")
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: a selection with blank, duplicated and unsorted values
+        '  When: canonicalizing it
+        '  Then: values are trimmed, unique and sorted
+        '----------------------------------------------------------------
+        @it("WhenCanonicalizeSelection_ThenTrimDeduplicateAndSort")
+        sub _()
+            ' When
+            selection = datadogroku_flagsCanonicalizeSelection({ tags: [" checkout ", "beta", "checkout", "  "], keyPatterns: ["b-*", "a-*"] })
+
+            ' Then
+            m.assertNotInvalid(selection)
+            m.assertEqual(FormatJson(selection.tags), "[""beta"",""checkout""]")
+            m.assertEqual(FormatJson(selection.keyPatterns), "[""a-*"",""b-*""]")
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: selections over a limit
+        '  When: canonicalizing them
+        '  Then: invalid is returned (every flag is loaded)
+        '----------------------------------------------------------------
+        @it("WhenCanonicalizeSelectionOverLimit_ThenReturnInvalid")
+        sub _()
+            ' Given
+            tags = []
+            for i = 1 to 32
+                tags.push("tag-" + i.toStr())
+            end for
+            longPattern = String(201, "a")
+
+            ' Then
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ tags: tags }))
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ keyPatterns: [longPattern] }))
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ tags: [longPattern] }))
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: malformed selections
+        '  When: canonicalizing them
+        '  Then: invalid is returned
+        '----------------------------------------------------------------
+        @it("WhenCanonicalizeMalformedSelection_ThenReturnInvalid")
+        sub _()
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection("checkout"))
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ tags: "checkout" }))
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ tags: [42] }))
+        end sub
+
+        '----------------------------------------------------------------
+        ' Given: a selection without any value
+        '  When: canonicalizing it
+        '  Then: invalid is returned
+        '----------------------------------------------------------------
+        @it("WhenCanonicalizeEmptySelection_ThenReturnInvalid")
+        sub _()
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection({ tags: [], keyPatterns: [" "] }))
+            m.assertInvalid(datadogroku_flagsCanonicalizeSelection(invalid))
+        end sub
+    end class
+end namespace
