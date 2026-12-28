@@ -696,22 +696,24 @@ function __DdUrlTransfer_builder()
         k1& = 11204& ' bits 16-31
         k2& = 30123& ' bits 32-47
         k3& = 3947& ' bits 48-63
+        ' Use 64-bit integer division (\) instead of >> on non-negative LongIntegers:
+        ' mathematically identical on Roku OS and avoids 32-bit shift limits in brs-node.
         s0& = seed& AND 65535&
-        s1& = (seed& >> 16&) AND 65535&
-        s2& = (seed& >> 32&) AND 65535&
-        s3& = (seed& >> 48&) AND 65535&
+        s1& = (seed& \ 65536&) AND 65535&
+        s2& = (seed& \ 4294967296&) AND 65535&
+        s3& = (seed& \ 281474976710656&) AND 65535&
         c0& = s0& * k0&
         c1& = s0& * k1& + s1& * k0&
         c2& = s0& * k2& + s1& * k1& + s2& * k0&
         c3& = s0& * k3& + s1& * k2& + s2& * k1& + s3& * k0&
-        carry& = c0& >> 16&
+        carry& = c0& \ 65536&
         r0& = c0& AND 65535&
         sum1& = c1& + carry&
         r1& = sum1& AND 65535&
-        carry& = sum1& >> 16&
+        carry& = sum1& \ 65536&
         sum2& = c2& + carry&
         r2& = sum2& AND 65535&
-        carry& = sum2& >> 16&
+        carry& = sum2& \ 65536&
         r3& = (c3& + carry&) AND 65535&
         ' Build the unsigned 64-bit hash as a double directly from the 16-bit digits.
         ' All inputs are non-negative, so no sign correction is needed.
@@ -1014,7 +1016,7 @@ end function
 function random32() as longinteger
     high& = Rnd(65536) - 1 ' 0..65535
     low& = Rnd(65536) - 1 ' 0..65535
-    return (high& << 16) + low&
+    return high& * 65536& + low&
 end function
 
 function printIdToString(li0& as longinteger, li1& as longinteger, li2& as longinteger, li3& as longinteger, radix = 10 as integer) as string
@@ -1022,22 +1024,23 @@ function printIdToString(li0& as longinteger, li1& as longinteger, li2& as longi
     b& = li1&
     c& = li2&
     d& = li3&
+    radix& = radix
     id = ""
     while (a& > 0 or b& > 0 or c& > 0 or d& > 0)
         ' Create intermediate values with the same modulo as the combined high and low value
         ' but requiring 36 bits max (32 for the low value + 4 for the high part)
         ' transitively for each bucket
-        modA& = a& mod radix
-        tempB& = (modA& << 32) + b&
-        modTempB& = tempB& mod radix
-        tempC& = (modTempB& << 32) + c&
-        modTempC& = tempC& mod radix
-        tempD& = (modTempC& << 32) + d&
-        digit = tempD& mod radix
-        a& = (a& - modA&) / radix
-        b& = (tempB& - modTempB&) / radix
-        c& = (tempC& - modTempC&) / radix
-        d& = (tempD& - digit) / radix
+        modA& = a& mod radix&
+        tempB& = modA& * 4294967296& + b&
+        modTempB& = tempB& mod radix&
+        tempC& = modTempB& * 4294967296& + c&
+        modTempC& = tempC& mod radix&
+        tempD& = modTempC& * 4294967296& + d&
+        digit = tempD& mod radix&
+        a& = (a& - modA&) \ radix&
+        b& = (tempB& - modTempB&) \ radix&
+        c& = (tempC& - modTempC&) \ radix&
+        d& = (tempD& - digit) \ radix&
         ' update the string from right to left
         if (digit < 10)
             id = digit.toStr() + id
