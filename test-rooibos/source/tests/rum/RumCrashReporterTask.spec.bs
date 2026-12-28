@@ -29,7 +29,8 @@ namespace tests
 
             m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
 
-            m.fakeInstanceId = IG_GetString(32)
+            ' Hyphenated value cannot collide with alphanumeric IG_GetString previous-session IDs.
+            m.fakeInstanceId = "current-instance"
             m.fakeGlobalUserInfo = {
                 id: IG_GetString(16),
                 name: IG_GetString(16),
