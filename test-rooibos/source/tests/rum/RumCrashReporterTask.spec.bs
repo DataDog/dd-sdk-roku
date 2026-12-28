@@ -16,6 +16,17 @@ namespace tests
         private fakeOs = invalid
 
         protected override sub beforeEach()
+            if (m.testedTask <> invalid)
+                if (m.testedTask.state <> "init")
+                    m.testedTask.control = "STOP"
+                    if (not waitForTaskStop(m.testedTask, 1000))
+                        throw "Previous RumCrashReporterTask is still running; refusing to overwrite shared state"
+                    end if
+                end if
+                m.testedTask.writer = invalid
+                m.testedTask = invalid
+            end if
+
             m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
 
             m.fakeInstanceId = IG_GetString(32)
@@ -82,11 +93,11 @@ namespace tests
                 end if
                 if (taskStopped)
                     m.testedTask.writer = invalid
+                    m.testedTask = invalid
                 end if
-                m.testedTask = invalid
             end if
-            m.mockWriter = invalid
             if (taskStopped)
+                m.mockWriter = invalid
                 if (m.global <> invalid)
                     if (m.global.hasField("datadogIgnoredExitEvents"))
                         m.global.setField("datadogIgnoredExitEvents", [])
