@@ -1,0 +1,562 @@
+' Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+' This product includes software developed at Datadog (https://www.datadoghq.com/).
+' Copyright 2022-Today Datadog, Inc.
+
+namespace tests
+    @suite("rumActionScope")
+    class RumActionScopeTests extends DatadogBaseTestSuite
+
+        private mockWriter = invalid
+        private mockParentScope = invalid
+        private testedScope = invalid
+
+        private beforeInitTimestamp = 0&
+        private afterInitTimestamp = 0&
+
+        private fakeDeviceModel = ""
+        private fakeDeviceName = ""
+        private fakeOsVersion = ""
+        private fakeOsVersionMajor = ""
+        private fakeTarget = ""
+        private fakeType = ""
+        private fakeGlobalUserInfo = invalid
+        private fakeParentContext = invalid
+        private fakeGlobalContext = invalid
+        private fakeInitialContext = invalid
+
+        protected override sub beforeEach()
+            m.mockWriter = CreateObject("roSGNode", "MockWriterTask")
+            m.mockParentScope = CreateObject("roSGNode", "MockRumScope")
+
+            m.fakeDeviceModel = IG_GetString(16)
+            m.fakeDeviceName = IG_GetString(16)
+            m.fakeOsVersion = IG_GetString(16)
+            m.fakeOsVersionMajor = IG_GetString(16)
+            m.fakeTarget = IG_GetString(16)
+            m.fakeType = IG_GetOneOf(["click", "tap", "scroll", "swipe", "application_start", "back"])
+            m.fakeGlobalUserInfo = {
+                id: IG_GetString(16),
+                name: IG_GetString(16),
+                email: IG_GetString(16) + "@" + IG_GetString(16) + ".com"
+            }
+            m.fakeParentContext = {
+                applicationId: IG_GetString(32),
+                sessionId: IG_GetString(32),
+                viewId: IG_GetString(32),
+                viewName: IG_GetString(32)
+            }
+            m.fakeGlobalContext = {}
+            m.fakeInitialContext = {}
+            for i = 1 to 5
+                m.fakeGlobalContext["global_" + IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeInitialContext["action_" + IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeGlobalUserInfo[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+            end for
+
+            m.global.addFields({ datadogContext: {}, datadogUserInfo: {}, datadogRumContext: {} })
+            m.global.setField("datadogContext", {})
+            m.global.setField("datadogUserInfo", {})
+            m.global.setField("datadogRumContext", {})
+
+            m.createTestedScope()
+        end sub
+
+        protected override sub afterEach()
+            if (m.testedScope <> invalid)
+                m.testedScope.parentScope = invalid
+                m.testedScope = invalid
+            end if
+            m.mockWriter = invalid
+            m.mockParentScope = invalid
+            if (m.global <> invalid)
+                m.global.setField("datadogContext", {})
+                m.global.setField("datadogUserInfo", {})
+                m.global.setField("datadogRumContext", {})
+            end if
+        end sub
+
+        private sub createTestedScope()
+            if (m.testedScope <> invalid)
+                m.testedScope.parentScope = invalid
+            end if
+            m.beforeInitTimestamp = datadogroku_getTimestamp()
+            m.testedScope = CreateObject("roSGNode", "datadogroku_RumActionScope")
+            m.afterInitTimestamp = datadogroku_getTimestamp()
+            m.testedScope.parentScope = m.mockParentScope
+            m.testedScope.target = m.fakeTarget
+            m.testedScope.actionType = m.fakeType
+            m.testedScope.context = m.fakeInitialContext
+        end sub
+
+        private function createFullParentContext() as object
+            return {
+                applicationId: IG_GetString(32),
+                service: IG_GetString(32),
+                sessionId: IG_GetString(32),
+                applicationVersion: IG_GetString(32),
+                viewId: IG_GetString(32),
+                viewName: IG_GetString(32),
+                viewUrl: IG_GetString(32),
+                deviceName: m.fakeDeviceName,
+                deviceModel: m.fakeDeviceModel,
+                osVersion: m.fakeOsVersion,
+                osVersionMajor: m.fakeOsVersionMajor
+            }
+        end function
+
+        private function readSingleWrittenActionEvent() as dynamic
+            updates = m.mockWriter@.getFieldUpdates("writeEvent")
+            if (not m.assertArrayCount(updates, 1))
+                return invalid
+            end if
+            actionEvent = ParseJson(updates[0])
+            if (not m.assertNotInvalid(actionEvent))
+                return invalid
+            end if
+            return actionEvent
+        end function
+
+        private sub assertValueEqual(actual as dynamic, expected as dynamic)
+            if (rooibos.common.isFloat(expected) or rooibos.common.isDouble(expected))
+                m.assertCloseTo(actual, expected)
+            else
+                m.assertEqual(actual, expected)
+            end if
+        end sub
+
+        private sub assertAssocArrayContains(actual as dynamic, expected as object)
+            if (not m.assertAAHasKeys(actual, expected.keys()))
+                return
+            end if
+            for each key in expected
+                m.assertValueEqual(actual[key], expected[key])
+            end for
+        end sub
+
+        private sub assertAssocArrayEqual(actual as dynamic, expected as object)
+            if (not m.assertAAHasKeys(actual, expected.keys()))
+                return
+            end if
+            m.assertEqual(actual.count(), expected.count())
+            for each key in expected
+                m.assertValueEqual(actual[key], expected[key])
+            end for
+        end sub
+
+        private sub assertBaseActionEvent(actionEvent as object, expectedParentContext as object, expectedErrorCount as integer, expectedResourceCount as integer)
+            m.assertEqual(actionEvent.application.id, expectedParentContext.applicationId)
+            m.assertInRange(actionEvent.date, m.beforeInitTimestamp, m.afterInitTimestamp)
+            m.assertEqual(actionEvent.device.type, "tv")
+            m.assertEqual(actionEvent.device.name, m.fakeDeviceName)
+            m.assertEqual(actionEvent.device.model, m.fakeDeviceModel)
+            m.assertEqual(actionEvent.device.brand, "Roku")
+            m.assertEqual(actionEvent.os.name, "Roku")
+            m.assertEqual(actionEvent.os.version, m.fakeOsVersion)
+            m.assertEqual(actionEvent.os.version_major, m.fakeOsVersionMajor)
+            m.assertEqual(actionEvent.service, expectedParentContext.service)
+            m.assertEqual(actionEvent.session.has_replay, false)
+            m.assertNotEmpty(actionEvent.session.id)
+            m.assertEqual(actionEvent.session.id, expectedParentContext.sessionId)
+            m.assertEqual(actionEvent.session.type, "user")
+            m.assertEqual(actionEvent.source, "roku")
+            m.assertEqual(actionEvent.type, "action")
+            m.assertEqual(actionEvent.version, expectedParentContext.applicationVersion)
+            m.assertEqual(actionEvent.view.id, expectedParentContext.viewId)
+            m.assertEqual(actionEvent.view.name, expectedParentContext.viewName)
+            m.assertEqual(actionEvent.view.url, expectedParentContext.viewUrl)
+            m.assertNotEmpty(actionEvent.action.id)
+            m.assertEqual(actionEvent.action.type, m.fakeType)
+            m.assertEqual(actionEvent.action.target.name, m.fakeTarget)
+            m.assertEqual(actionEvent.action.error.count, expectedErrorCount)
+            m.assertEqual(actionEvent.action.resource.count, expectedResourceCount)
+            m.assertAssocArrayContains(actionEvent.context, m.fakeInitialContext)
+        end sub
+
+        private sub assertLoadingTimeGreaterThan(actual as dynamic, minNanos as longinteger)
+            m.assertTrue(actual > minNanos, "Expected loading_time to be > " + minNanos.toStr() + " ns, got " + rooibos.common.asString(actual))
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("initialization and context")
+        '----------------------------------------------------------------
+
+        @it("updates global RUM context with the action ID on init")
+        sub _()
+            context = m.testedScope@.getRumContext()
+
+            m.assertNotEmpty(context.actionId)
+            m.assertEqual(context.actionId, m.global.datadogRumContext.actionId)
+        end sub
+
+        @it("does not crash when initialized with invalid global RUM context")
+        sub _()
+            m.global.setField("datadogRumContext", invalid)
+
+            testedScope = CreateObject("roSGNode", "datadogroku_RumActionScope")
+            testedScope.parentScope = m.mockParentScope
+            testedScope.target = m.fakeTarget
+            testedScope.actionType = m.fakeType
+            testedScope.context = m.fakeInitialContext
+
+            m.assertNotInvalid(testedScope)
+            m.assertTrue(testedScope@.isActive())
+            context = testedScope@.getRumContext()
+            m.assertNotEmpty(context.actionId)
+            m.assertNotInvalid(m.global.datadogRumContext)
+            m.assertEqual(m.global.datadogRumContext.actionId, context.actionId)
+        end sub
+
+        @it("returns parent scope context merged with action ID")
+        sub _()
+            fakeApplicationId = IG_GetString(32)
+            fakeService = IG_GetString(32)
+            fakeVersion = IG_GetString(16)
+            fakeSessionId = IG_GetString(32)
+            fakeViewId = IG_GetString(32)
+            fakeParentContext = {
+                applicationId: fakeApplicationId,
+                service: fakeService,
+                applicationVersion: fakeVersion,
+                sessionId: fakeSessionId,
+                viewId: fakeViewId,
+                deviceName: m.fakeDeviceName,
+                deviceModel: m.fakeDeviceModel
+            }
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+
+            context = m.testedScope@.getRumContext()
+
+            m.assertEqual(context.applicationId, fakeApplicationId)
+            m.assertEqual(context.service, fakeService)
+            m.assertEqual(context.applicationVersion, fakeVersion)
+            m.assertEqual(context.sessionId, fakeSessionId)
+            m.assertEqual(context.viewId, fakeViewId)
+            m.assertNotEmpty(context.actionId)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("isActive")
+        '----------------------------------------------------------------
+
+        @it("returns true while action scope is active")
+        sub _()
+            isActive = m.testedScope@.isActive()
+
+            m.assertTrue(isActive)
+        end sub
+
+        @it("returns false after action scope stops on timeout")
+        sub _()
+            fakeEvent = { mock: "event", eventType: "any" }
+            m.mockParentScope@.stubCall("getRumContext", {}, m.fakeParentContext)
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+            isActive = m.testedScope@.isActive()
+
+            m.assertFalse(isActive)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("writing action events on timeout")
+        '----------------------------------------------------------------
+
+        @it("writes an action event when handling any event after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        @it("merges global context when writing an action event after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+            m.global.setField("datadogContext", m.fakeGlobalContext)
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+            m.assertAssocArrayContains(actionEvent.context, m.fakeGlobalContext)
+        end sub
+
+        @it("includes global user info when writing an action event after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+            m.global.setField("datadogUserInfo", m.fakeGlobalUserInfo)
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+            m.assertAssocArrayEqual(actionEvent.usr, m.fakeGlobalUserInfo)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("error events")
+        '----------------------------------------------------------------
+
+        @it("counts an error event handled before timeout and records loading time")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeErrorEvent = { mock: "event", eventType: "addError" }
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            ' Recreate scope right before sleeping so fixture setup does not eat into the 100 ms inactivity window.
+            m.createTestedScope()
+            sleep(15)
+            m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 1, 0)
+            m.assertLoadingTimeGreaterThan(actionEvent.action.loading_time, 10000000&)
+        end sub
+
+        @it("does not count an error event handled after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeErrorEvent = { mock: "event", eventType: "addError" }
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("resource events")
+        '----------------------------------------------------------------
+
+        @it("counts a resource event handled before timeout and records loading time")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001 } }
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            m.createTestedScope()
+            sleep(15)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 1)
+            m.assertLoadingTimeGreaterThan(actionEvent.action.loading_time, 10000000&)
+        end sub
+
+        @it("does not count a resource event handled after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001 } }
+
+            sleep(200)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        @it("counts a long resource event that started before timeout and records loading time")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.3 } }
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            ' Resource finishes after the 100 ms inactivity window, but its computed start time (now - 300 ms) is within threshold.
+            sleep(300)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 1)
+            m.assertLoadingTimeGreaterThan(actionEvent.action.loading_time, 10000000&)
+        end sub
+
+        @it("counts a resource event with explicit startTime within threshold")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            ' Capture startTime right after scope creation (within the 100 ms threshold), then wait past
+            ' the threshold so the fallback (now - 1 ms) would be after threshold while startTime is within it.
+            m.createTestedScope()
+            fakeStartTime& = datadogroku_getTimestamp()
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001, startTime: fakeStartTime& } }
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 1)
+        end sub
+
+        @it("ignores a resource event with explicit startTime after threshold")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+
+            ' Wait past the 100 ms inactivity threshold, capture startTime after it, and use a large
+            ' transferTime (500 ms) so the fallback (now - 500 ms) would land before the threshold.
+            sleep(200)
+            fakeStartTime& = datadogroku_getTimestamp()
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.5, startTime: fakeStartTime& } }
+
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+        end sub
+
+        @it("counts a failed resource event before timeout as an error and records loading time")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "nok" } }
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            m.createTestedScope()
+            sleep(15)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 1, 0)
+            m.assertLoadingTimeGreaterThan(actionEvent.action.loading_time, 10000000&)
+        end sub
+
+        @it("does not count a failed resource event handled after timeout")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "nok" } }
+
+            sleep(200)
+            m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("view lifecycle events")
+        '----------------------------------------------------------------
+
+        @it("writes an action event immediately on startView event")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeStartViewEvent = { mock: "event", eventType: "startView" }
+
+            m.createTestedScope()
+            m.testedScope@.handleEvent(fakeStartViewEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        @it("writes an action event immediately on stopView event")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeStopViewEvent = { mock: "event", eventType: "stopView" }
+
+            m.createTestedScope()
+            m.testedScope@.handleEvent(fakeStopViewEvent, m.mockWriter)
+
+            actionEvent = m.readSingleWrittenActionEvent()
+            if (actionEvent = invalid)
+                return
+            end if
+            m.assertBaseActionEvent(actionEvent, fakeParentContext, 0, 0)
+            m.assertEqual(actionEvent.action.loading_time, 0)
+        end sub
+
+        '----------------------------------------------------------------
+        @describe("global RUM context cleanup")
+        '----------------------------------------------------------------
+
+        @it("clears actionId in global RUM context when writing an action event")
+        sub _()
+            fakeParentContext = m.createFullParentContext()
+            m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
+            fakeEvent = { mock: "event", eventType: IG_GetString(16) }
+
+            sleep(150)
+            m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
+
+            m.assertInvalid(m.global.datadogRumContext.actionId)
+        end sub
+
+    end class
+end namespace
