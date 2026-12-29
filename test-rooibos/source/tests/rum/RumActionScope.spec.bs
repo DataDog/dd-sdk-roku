@@ -58,13 +58,7 @@ namespace tests
             m.global.setField("datadogUserInfo", {})
             m.global.setField("datadogRumContext", {})
 
-            m.beforeInitTimestamp = datadogroku_getTimestamp()
-            m.testedScope = CreateObject("roSGNode", "datadogroku_RumActionScope")
-            m.afterInitTimestamp = datadogroku_getTimestamp()
-            m.testedScope.parentScope = m.mockParentScope
-            m.testedScope.target = m.fakeTarget
-            m.testedScope.actionType = m.fakeType
-            m.testedScope.context = m.fakeInitialContext
+            m.createTestedScope()
         end sub
 
         protected override sub afterEach()
@@ -79,6 +73,19 @@ namespace tests
                 m.global.setField("datadogUserInfo", {})
                 m.global.setField("datadogRumContext", {})
             end if
+        end sub
+
+        private sub createTestedScope()
+            if (m.testedScope <> invalid)
+                m.testedScope.parentScope = invalid
+            end if
+            m.beforeInitTimestamp = datadogroku_getTimestamp()
+            m.testedScope = CreateObject("roSGNode", "datadogroku_RumActionScope")
+            m.afterInitTimestamp = datadogroku_getTimestamp()
+            m.testedScope.parentScope = m.mockParentScope
+            m.testedScope.target = m.fakeTarget
+            m.testedScope.actionType = m.fakeType
+            m.testedScope.context = m.fakeInitialContext
         end sub
 
         private function createFullParentContext() as object
@@ -320,8 +327,9 @@ namespace tests
             fakeErrorEvent = { mock: "event", eventType: "addError" }
             fakeEvent = { mock: "event", eventType: IG_GetString(16) }
 
-            ' Sleep >10 ms (for loading_time > 10 ms) while staying well under the 100 ms inactivity threshold.
-            sleep(20)
+            ' Recreate scope right before sleeping so fixture setup does not eat into the 100 ms inactivity window.
+            m.createTestedScope()
+            sleep(15)
             m.testedScope@.handleEvent(fakeErrorEvent, m.mockWriter)
             sleep(150)
             m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
@@ -362,7 +370,8 @@ namespace tests
             fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001 } }
             fakeEvent = { mock: "event", eventType: IG_GetString(16) }
 
-            sleep(20)
+            m.createTestedScope()
+            sleep(15)
             m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
             sleep(150)
             m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
@@ -417,12 +426,15 @@ namespace tests
         sub _()
             fakeParentContext = m.createFullParentContext()
             m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
-            ' Capture startTime shortly after action creation — within the 100 ms inactivity threshold.
-            sleep(10)
-            fakeStartTime& = datadogroku_getTimestamp()
-            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001, startTime: fakeStartTime& } }
             fakeEvent = { mock: "event", eventType: IG_GetString(16) }
 
+            ' Capture startTime right after scope creation (within the 100 ms threshold), then wait past
+            ' the threshold so the fallback (now - 1 ms) would be after threshold while startTime is within it.
+            m.createTestedScope()
+            fakeStartTime& = datadogroku_getTimestamp()
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001, startTime: fakeStartTime& } }
+
+            sleep(150)
             m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
             sleep(150)
             m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
@@ -438,10 +450,12 @@ namespace tests
         sub _()
             fakeParentContext = m.createFullParentContext()
             m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
-            ' Capture startTime after the 100 ms inactivity threshold has elapsed.
+
+            ' Wait past the 100 ms inactivity threshold, capture startTime after it, and use a large
+            ' transferTime (500 ms) so the fallback (now - 500 ms) would land before the threshold.
             sleep(200)
             fakeStartTime& = datadogroku_getTimestamp()
-            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.001, startTime: fakeStartTime& } }
+            fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "ok", url: IG_GetString(32), transferTime: 0.5, startTime: fakeStartTime& } }
 
             m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
 
@@ -459,7 +473,8 @@ namespace tests
             fakeResourceEvent = { mock: "event", eventType: "addResource", resource: { status: "nok" } }
             fakeEvent = { mock: "event", eventType: IG_GetString(16) }
 
-            sleep(20)
+            m.createTestedScope()
+            sleep(15)
             m.testedScope@.handleEvent(fakeResourceEvent, m.mockWriter)
             sleep(150)
             m.testedScope@.handleEvent(fakeEvent, m.mockWriter)
