@@ -48,8 +48,8 @@ namespace tests
             m.fakeGlobalContext = {}
             m.fakeInitialContext = {}
             for i = 1 to 5
-                m.fakeGlobalContext[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
-                m.fakeInitialContext[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeGlobalContext["global_" + IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
+                m.fakeInitialContext["action_" + IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
                 m.fakeGlobalUserInfo[IG_GetString(16) + i.toStr()] = IG_GetOneOf([IG_GetString(12), IG_GetInteger(), IG_GetFloat(), IG_GetBoolean()])
             end for
 
@@ -514,6 +514,7 @@ namespace tests
             m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
             fakeStartViewEvent = { mock: "event", eventType: "startView" }
 
+            m.createTestedScope()
             m.testedScope@.handleEvent(fakeStartViewEvent, m.mockWriter)
 
             actionEvent = m.readSingleWrittenActionEvent()
@@ -530,6 +531,7 @@ namespace tests
             m.mockParentScope@.stubCall("getRumContext", {}, fakeParentContext)
             fakeStopViewEvent = { mock: "event", eventType: "stopView" }
 
+            m.createTestedScope()
             m.testedScope@.handleEvent(fakeStopViewEvent, m.mockWriter)
 
             actionEvent = m.readSingleWrittenActionEvent()
